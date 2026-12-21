@@ -44,6 +44,7 @@ mod shopphone;
 mod shopphonepage;
 mod shopphotos;
 mod shopprobe;
+mod q6moneylog;
 mod shopstash;
 mod shopvoice;
 mod shopvalet;

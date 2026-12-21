@@ -618,7 +618,7 @@ pub(crate) fn daily_outstanding() -> bool {
 /// the active inventory sampled between money requests.
 pub(crate) unsafe fn deposit_due(image: usize, inventory: u32, all: &[crate::shop::Item], now: u64) -> Option<Vec<crate::shop::Item>> {
     if OFF.load(Ordering::Relaxed) || !CHECKED.load(Ordering::Relaxed)
-        || !crate::modsave::ready() || menu::world_ms().is_none() {
+        || !crate::modsave::ready() || menu::world_ms().is_none() || crate::shopmoney::tx_testing() {
         return None;
     }
     let mut guard = STATE.try_lock().ok()?;

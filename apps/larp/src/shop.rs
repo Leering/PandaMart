@@ -1162,6 +1162,9 @@ pub(crate) fn install(image: usize, host_player: Option<fn() -> [u64; 2]>) -> bo
         crate::shopphone::install();
     }
     IMAGE.store(image, Ordering::Relaxed);
+    // The money watch (research, LARP_Q6_MONEYLOG), on either path: phonemod
+    // under VISE takes the host path and never detours PLAYER_PED_ID.
+    crate::q6moneylog::install(image);
     if let Some(player) = host_player {
         // The standalone host supplies the update and the current player.
         // Never install a second update source on the same native.
@@ -1176,7 +1179,9 @@ pub(crate) fn install(image: usize, host_player: Option<fn() -> [u64; 2]>) -> bo
         // found by decoding and refused if they hold or are the target of a
         // branch; the hook has the handler's signature; no title code runs yet.
         match unsafe { larp_loader::detour_found(at, at + 0x30, player_ped_id as *const () as usize, &ORIGINAL) } {
-            Ok(()) => tracing::info!("shop probe: on (LARP_SHOP_PROBE), natives are called inside PLAYER_PED_ID, read only"),
+            Ok(()) => {
+                tracing::info!("shop probe: on (LARP_SHOP_PROBE), natives are called inside PLAYER_PED_ID, read only");
+            }
             Err(e) => {
                 tracing::warn!("shop probe: PLAYER_PED_ID at title+{PLAYER_PED_ID:#x} not detoured: {e}");
                 return false;

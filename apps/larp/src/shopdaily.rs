@@ -47,7 +47,7 @@ pub(super) fn valid_target(c: Item, all: &[Item]) -> bool {
 }
 
 fn native_room(count: i64, amount: u32) -> bool {
-    amount > 0 && count > 0 && count <= buckme::NATIVE - i64::from(amount)
+    amount > 0 && count > 0 && count <= buckme::native() - i64::from(amount)
 }
 
 /// # Safety
@@ -59,20 +59,44 @@ pub(crate) unsafe fn begin(image: usize, inventory: u32, all: &[Item], due: u64,
         return None;
     }
     // SAFETY: the caller has just read all cash on the inventory thread.
-    let c = buckme::account(&unsafe { super::purse(image, inventory, all) })?;
-    let amount = buckme::daily_amount(c.count, due);
-    if amount == 0 || !valid_target(c, all) { return None; }
-    if !native_room(c.count, amount) {
-        // Keep the full readback, generation and save/clamp checks together.
-        // Never split a deposit at the native limit or retry it as cash.
-        drop(job);
-        let (paid, after) = unsafe { super::deposit_business(image, inventory, all, due) }?;
-        return Some(Start::Extended(paid, after));
+    let p = unsafe { super::purse(image, inventory, all) };
+    let buck = buckme::account(&p);
+    if buckme::extend() {
+        // The extended balance (LARP_BUCKME_EXTEND=1): BuckMe only, past the
+        // title's limit in memory.
+        let c = buck?;
+        let amount = buckme::daily_amount(c.count, due);
+        if amount == 0 || !valid_target(c, all) { return None; }
+        if !native_room(c.count, amount) {
+            // Keep the full readback, generation and save/clamp checks together.
+            // Never split a deposit at the native limit or retry it as cash.
+            drop(job);
+            let (paid, after) = unsafe { super::deposit_business(image, inventory, all, due) }?;
+            return Some(Start::Extended(paid, after));
+        }
     }
-    // SAFETY: the verified BuckMe parent and slot are the sole destination.
+    // As the title's own income: BuckMe up to what the title's add puts in
+    // one stack, then the player's other accounts in turn (a car sold at Pay
+    // 'n' Spray with BuckMe full went on to the next account). One request
+    // to one stack; what no account has room for stays to be paid later.
+    let room = |c: &Item| -> i64 {
+        let id = p.ids.iter().find(|x| x.0 == c.parent).map_or(0, |x| x.1);
+        let cap = if id == buckme::id() { buckme::native() } else { super::cap_of(id).unwrap_or(i64::MAX) };
+        cap.saturating_sub(c.count)
+    };
+    let order = buck.into_iter().chain(p.into.iter().copied().filter(|c| Some(c.guid) != buck.map(|b| b.guid)));
+    let Some(c) = order.filter(|c| p.can_receive(c) && valid_target(*c, all)).find(|c| room(c) > 0) else {
+        tracing::info!("business: no account has room for the day's takings; kept to pay later");
+        return None;
+    };
+    let amount = due.min(room(&c).max(0) as u64).min(u64::from(u32::MAX)) as u32;
+    if amount == 0 { return None; }
+    // SAFETY: the verified parent and slot are the sole destination.
     if !unsafe { super::lent(image) } { return None; }
     let request = unsafe { super::cash_request(image, inventory, amount, INCOME_KEY, Some(c), &[]) }
         .map_err(|why| tracing::warn!("business: BuckMe request refused: {why}")).ok()?;
+    // Filed under PandaMart's name in the phone's Transactions.
+    unsafe { super::file_income(image, inventory, request, None) };
     BUSY.store(true, Ordering::Release);
     let live = Live { save, inventory, request, sent: now };
     Some(Start::Sent(Receipt { target: c, amount, live: Some(live), held: false }))
@@ -92,7 +116,7 @@ impl Receipt {
         let target = Item { parent: buckme::parse_key(parent)?, guid: buckme::parse_key(guid)?,
             slot: slot.parse().ok()?, count: before.parse().ok()?, id: CASH };
         let amount = amount.parse().ok()?;
-        native_room(target.count, amount).then_some(Self { target, amount, live: None, held })
+        (amount > 0 && target.count > 0).then_some(Self { target, amount, live: None, held })
     }
 
     fn observed(self, current: Option<Item>, state: Option<i32>, expired: bool) -> Result {
@@ -109,6 +133,12 @@ impl Receipt {
         if self.live.is_none() || state == Some(5) {
             if (1..=i64::from(self.amount)).contains(&got) {
                 return Result::Credited(got as u32);
+            }
+            // More than asked: the title's own income landed there too (its
+            // sales go on to the next account as these takings do). The
+            // takings are in; never pay them twice, never block on it.
+            if got > i64::from(self.amount) && !buckme::extend() {
+                return Result::Credited(self.amount);
             }
         }
         if got == 0 && (self.live.is_none() || state == Some(6)) { return Result::Refused; }
@@ -138,7 +168,9 @@ impl Receipt {
         // SAFETY: one observed inventory; never infer a credit from the
         // aggregate (a simultaneous store purchase can alter that total).
         let all = unsafe { super::stacks(image, inventory) };
-        let account = buckme::account(&unsafe { super::purse(image, inventory, &all) })
+        // The receipt's own stack (BuckMe, or the account the takings went on
+        // to when BuckMe was at the title's limit).
+        let account = all.iter().copied().find(|c| c.guid == self.target.guid && c.parent == self.target.parent)
             .filter(|&c| valid_target(c, &all));
         let result = self.observed(account, state, expired);
         if result != Result::Waiting && (busy() || result != Result::Uncertain) {

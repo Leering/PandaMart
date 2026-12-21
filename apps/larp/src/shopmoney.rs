@@ -370,6 +370,9 @@ const WALLET_CAP: i64 = 20_000;
 const WALLET: u32 = 0xed7f_9a66;
 const CASH_SLOT: u32 = 0xf824_8dc6;
 const PRIMARY: u32 = 0x3389_4998;
+/// The account the title's own income lands in before its script moves it
+/// on (a car sold at Pay 'n' Spray, Q6's log of 2026-12-19).
+const PENDING: u32 = 0x7215_1ac3;
 const PRIMARY_CAP: i64 = 85_000;
 const PRIMARY_CASH_SLOT: u32 = 0x81cc_2559;
 type Place = ([u32; 4], u32);
@@ -514,7 +517,7 @@ impl Purse {
 /// 110), 33894998 85,000 (run 114), an edited stack 1,500,000 (run 114).
 fn cap_of(id: u32) -> Option<i64> {
     match id {
-        buckme::ID => Some(buckme::NATIVE),
+        _ if id == buckme::id() => Some(buckme::native()),
         PRIMARY => Some(PRIMARY_CAP),
         0xdb44_180c => Some(STACK_MOST),
         _ => None,
@@ -654,7 +657,7 @@ fn bank_reload_equal_balances() {
     let account = |id, holder| Some(Item { id, parent: [holder; 4], guid: [0; 4], count: 1, slot: 0 });
     // $1,500,006 + $2: both characters have a $400,000 account, and two accounts hold $2.
     let mut items = [
-        account(0x3389_4998, 1), account(buckme::ID, 1), account(0xdb44_180c, 1),
+        account(0x3389_4998, 1), account(buckme::id(), 1), account(0xdb44_180c, 1),
         account(0xa61b_8949, 2), account(0x7215_1ac3, 3),
     ];
     assert_eq!(bank_pair_matches(0b00111, 0b10000, &items), Some(true));
@@ -760,6 +763,15 @@ fn bank_accounts([a, b]: [i64; 2], all: &[Item], parents: &[([u32; 4], u32)], ca
     let m = picks[0];
     let chosen: Vec<[u32; 4]> = accounts.iter().enumerate().filter(|(i, _)| m >> i & 1 == 1).map(|x| x.1 .0).collect();
     let ids: Vec<String> = parents.iter().filter(|p| chosen.contains(&p.0)).map(|p| format!("{:08x}", p.1)).collect();
+    // BuckMe is the counted account of no other known kind (00fc0216 in the
+    // save PandaMart was measured on, 26457c8e "BuckMe Premium" in others).
+    let others: Vec<u32> = parents.iter().filter(|p| chosen.contains(&p.0)).map(|p| p.1)
+        .filter(|id| ![PRIMARY, WALLET, 0xdb44_180c, PENDING, 0xa61b_8949].contains(id)).collect();
+    if others.contains(&buckme::measured()) {
+        buckme::learn_id(buckme::measured());
+    } else if let [one] = others[..] {
+        buckme::learn_id(one);
+    }
     Some((chosen, format!("by the bank figure: the title's two bank buckets are the accounts {ids:?}")))
 }
 
@@ -1688,8 +1700,12 @@ unsafe fn next_part(image: usize, inventory: u32, remaining: i64, tries: &mut u3
             // own: the paying stack keeps 1 (an emptied stack is deleted by
             // the title, run 116).
             let amount = remaining.min(c.count - 2);
-            let r = charge_request(image, inventory, amount as u32, Some(into), c.guid)?;
-            Ok((r, c, amount, place))
+            // The $1 back goes beside the paying stack, which has just made
+            // room for it. Sent to another account at the title's limit
+            // (BuckMe at its $15,000) the whole part was refused, and that
+            // payer skipped (Q6's log of 2026-12-20, code 0xc9ba8f18).
+            let r = charge_request(image, inventory, amount as u32, Some(c), c.guid)?;
+            Ok((r, c, amount, (c.parent, c.slot)))
         };
         // 1. Ask the inventory which stack owns a shared slot before
         // guessing from enumeration order. A remembered payer may since
@@ -2194,7 +2210,7 @@ mod payment_tests {
         let mut cache = Vec::new();
         let mut p = purse_for(Vec::new());
         for (n, (id, count, holder)) in [
-            (PRIMARY, 7_920_000, 1), (buckme::ID, 5401, 1), (0xdb44_180c, 1_100_004, 1),
+            (PRIMARY, 7_920_000, 1), (buckme::id(), 5401, 1), (0xdb44_180c, 1_100_004, 1),
             (0x7215_1ac3, 2, 3), (WALLET, 7666, 4), (WALLET, 19_667, 5),
             (0xcfef_dcf1, 5000, 2), (0xb84a_2da6, 95_000, 2), (0xa61b_8949, 400_000, 2), (0x6ab8_1283, 500_000, 2),
         ].into_iter().enumerate() {
@@ -2293,7 +2309,7 @@ mod payment_tests {
         assert_eq!(shortfall(650_000, 649_999).unwrap(), "Not enough money. You are $1 short.");
         // A large display alone is never authority to change an account.
         assert!(buckme::account(&p).is_none());
-        p.ids.push(([1; 4], buckme::ID));
+        p.ids.push(([1; 4], buckme::id()));
         let current = buckme::account(&p).unwrap();
         assert_eq!(buckme::change(current.count, Ask::Charge(650_000)), Some(-650_000));
         let outcome = Outcome {
@@ -2482,7 +2498,7 @@ mod payment_tests {
         p.confirmed = true;
         p.mine = vec![bank, all[7]];
         p.into = vec![bank];
-        p.ids.extend([(other.parent, WALLET), (bank.parent, buckme::ID)]);
+        p.ids.extend([(other.parent, WALLET), (bank.parent, buckme::id())]);
         assert_eq!(p.display(None), 7_925_401);
         let debit = WalletChange::debit(&p, 1_650_000, 4, 3).unwrap();
         assert!(debit.matches_source(&all));
@@ -2506,7 +2522,7 @@ mod payment_tests {
         let (all, mut p) = logged_save();
         let bank = cash(1, 650_001);
         p.confirmed = true;
-        p.ids.push((bank.parent, buckme::ID));
+        p.ids.push((bank.parent, buckme::id()));
         p.mine = vec![all[7], bank];
         assert!(WalletChange::debit(&p, 650_000, 4, 3).is_none());
         // A split would require a $1 change destination. Pay the full
@@ -2541,3 +2557,122 @@ mod payment_tests {
         assert_eq!(p.available(None), 649_999);
     }
 }
+
+// --- Research (Q6, 2026-12-19): how a payment gets its name -------------
+//
+// The phone's Transactions name the title's own payments ("Zenith at the Y
+// Hotel", "Pay 'n' Spray") and show the mod's as "Unknown". The title's
+// scripts file a payment with _INVENTORY_SET_TRANSACTION_INFO (0x3e8b290:
+// inventory, request, info) after the request: the handler (0x3ea5fd0)
+// checks the info's type (the object at +0 has 0xb28e5fa5ca551f78 at
+// +0x10) and copies its +0x8, +0x10, +0x14 (u32s) and +0x18 (16 bytes)
+// into the request at +0x114, +0x118, +0x11c and +0x134. Its purchases
+// carry two more words in the request struct (+0x0c, +0x10). Which of
+// these names a payment is tested here: seven income requests of $1 to $7
+// soon after a load, each filed one way, into the first account with room;
+// the phone shows which ones get a name. On with LARP_Q6_TXTEST=1, once. (Result, 2026-12-19: all seven
+// showed "Unknown"; none of these fields names an income.)
+
+const SET_TRANSACTION_INFO: Addr = Addr(0x3e8_b290);
+const TRANSACTION_INFO_TYPE: u64 = 0xb28e_5fa5_ca55_1f78;
+/// A store of the title's (the one its Zenith at the Y Hotel purchases carry).
+const SAMPLE_STORE: u32 = 0x69e6_cd7e;
+/// The words at +0x0c of the title's purchases at "Zenith at the Y Hotel"
+/// ($3) and "Y Hotel Indoor Bar" ($24): the one place their requests differ.
+const SAMPLE_ZENITH: u32 = 0x6ad0_c544;
+const SAMPLE_BAR: u32 = 0xcc7f_3fb0;
+static TX_TEST_STEP: AtomicUsize = AtomicUsize::new(0);
+static TX_TEST_NEXT: AtomicU64 = AtomicU64::new(0);
+
+/// Files request `request` with the transaction info {a, b, c, d, guid}
+/// (+0x8, +0xc, +0x10, +0x14, +0x18). The handler's answer (1: filed).
+///
+/// # Safety
+/// As `call`.
+pub(crate) unsafe fn set_transaction_info(image: usize, inventory: u32, request: u64, words: [u32; 4], guid: [u64; 2]) -> u64 {
+    let ty = crate::shop::cells(4);
+    ty[2] = TRANSACTION_INFO_TYPE;
+    let info = crate::shop::cells(8);
+    info[0] = ty.as_ptr() as u64;
+    info[1] = u64::from(words[0]) | u64::from(words[1]) << 32;
+    info[2] = u64::from(words[2]) | u64::from(words[3]) << 32;
+    info[3] = guid[0];
+    info[4] = guid[1];
+    // SAFETY: by contract; the info is ours and lives on.
+    let r = unsafe { call(image + SET_TRANSACTION_INFO, &[u64::from(inventory), request, info.as_ptr() as u64]) };
+    r[0] & 0xff
+}
+
+/// One step of the naming test per call (script thread, idle cash sample,
+/// save guard held). True when it sent a request.
+///
+/// # Safety
+/// As `start`.
+/// The naming test is still to run (business takings wait for it).
+pub(crate) fn tx_testing() -> bool {
+    std::env::var("LARP_Q6_TXTEST").as_deref() == Ok("1") && TX_TEST_STEP.load(Ordering::Relaxed) < 7
+}
+
+pub(crate) unsafe fn tx_test(image: usize, inventory: u32, all: &[Item], now: u64) -> bool {
+    const STEPS: usize = 7;
+    if std::env::var("LARP_Q6_TXTEST").as_deref() != Ok("1") || TX_TEST_STEP.load(Ordering::Relaxed) >= STEPS {
+        return false;
+    }
+    let next = TX_TEST_NEXT.load(Ordering::Relaxed);
+    if next == 0 {
+        // Let the load settle first.
+        TX_TEST_NEXT.store(now + 15_000, Ordering::Relaxed);
+        return false;
+    }
+    if now < next || !crate::modsave::ready() {
+        return false;
+    }
+    // SAFETY: by contract, throughout.
+    unsafe {
+        if !lent(image) {
+            return false;
+        }
+        let p = purse(image, inventory, all);
+        let target = p.into.iter().copied().find(|c| p.can_receive(c) && daily::valid_target(*c, all)
+            && !(buckme::account(&p).is_some_and(|b| b.guid == c.guid) && c.count + 28 > buckme::native()));
+        let Some(target) = target else {
+            tracing::info!("q6 tx test: no account with room; test stopped");
+            TX_TEST_STEP.store(STEPS, Ordering::Relaxed);
+            return false;
+        };
+        let step = TX_TEST_STEP.fetch_add(1, Ordering::Relaxed);
+        TX_TEST_NEXT.store(now + 4000, Ordering::Relaxed);
+        let amount = step as u32 + 1;
+        let s = crate::shop::add_struct_paid(CASH, amount, target.parent, target.slot, INCOME_KEY, &[]) as *mut u64;
+        let how = match step {
+            0 => "as before (control)",
+            1 => { *s.add(1) |= u64::from(SAMPLE_ZENITH) << 32; "struct +0x0c = the Zenith purchase's word 6ad0c544" }
+            2 => { *s.add(1) |= u64::from(SAMPLE_BAR) << 32; "struct +0x0c = the Indoor Bar purchase's word cc7f3fb0" }
+            3 => { *s.add(1) |= u64::from(SAMPLE_ZENITH) << 32; *s.add(2) |= u64::from(SAMPLE_STORE); "struct +0x0c = 6ad0c544 and +0x10 = 69e6cd7e" }
+            4 => { *s.add(1) |= u64::from(crate::shop::joaat(b"pandamart")) << 32; "struct +0x0c = joaat(pandamart)" }
+            5 => "info copied from the title's Pay 'n' Spray sale (+0xc b16ab6c7, +0x14 2c9fe006)",
+            _ => "info +0x8 = 6ad0c544, +0x10 = cc7f3fb0",
+        };
+        let request = call(image + crate::shop::ADD_REQUEST, &[u64::from(inventory), s as u64])[0] & 0xffff_ffff;
+        let filed = if request == 0 { None } else {
+            match step {
+                5 => Some(set_transaction_info(image, inventory, request, [0, 0xb16a_b6c7, 0, 0x2c9f_e006], [0, 0])),
+                6 => Some(set_transaction_info(image, inventory, request, [SAMPLE_ZENITH, 0, SAMPLE_BAR, 0], [0, 0])),
+                _ => None,
+            }
+        };
+        tracing::info!(
+            "q6 tx test: ${amount}: {how}: request {request:#x} into {:08x}:{:08x} slot {:08x} (stack of {}), info filed {filed:?}",
+            target.parent[2], target.parent[3], target.slot, target.count
+        );
+        true
+    }
+}
+
+/// Files a PandaMart income request under PandaMart's name (`who`: the
+/// business, when one). Research build: nothing yet; the naming test above
+/// finds the field first.
+///
+/// # Safety
+/// As `call`.
+pub(crate) unsafe fn file_income(_image: usize, _inventory: u32, _request: u64, _who: Option<&str>) {}

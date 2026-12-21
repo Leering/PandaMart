@@ -39,7 +39,7 @@ pub(crate) enum Payment {
 // Only the active character's verified bank can identify an empty sibling.
 // A missing bank, a missing cash item and a duplicated item are different.
 fn empty_buckme(holder: [u32; 4], children: &[Item], all: &[Item]) -> Result<Option<Item>, &'static str> {
-    let mut banks = children.iter().filter(|v| v.id == buckme::ID);
+    let mut banks = children.iter().filter(|v| v.id == buckme::id());
     let Some(bank) = banks.next() else { return Ok(None) };
     if banks.next().is_some() || bank.parent != holder || bank.slot != 0x58dd_14da
         || bank.guid[0] != 0x8000_0000 || all.iter().any(|c| c.parent == bank.guid) {
@@ -54,7 +54,7 @@ fn alternate(p: &Purse, all: &[Item], mut occupant: impl FnMut(super::Place) -> 
     if !p.confirmed { return None; }
     p.into.iter().find_map(|c| {
         let &(_, bank) = p.ids.iter().find(|x| x.0 == c.parent)?;
-        if matches!(bank, 0 | super::WALLET | buckme::ID) { return None; }
+        if matches!(bank, 0 | super::WALLET) || bank == buckme::id() { return None; }
         let guid = occupant((c.parent, c.slot))?;
         let mut hits = all.iter().filter(|s| s.guid == guid);
         let item = *hits.next()?;
@@ -89,9 +89,9 @@ pub(crate) unsafe fn begin(image: usize, inventory: u32, all: &[Item], due: u64,
                 }
                 // The same native route as ordinary phone income, but pinned
                 // to one account. Never spill across banks on a refusal.
-                if due <= u64::from(room(buckme::ID, c.count)) {
+                if due <= u64::from(room(buckme::id(), c.count)) {
                     if !daily::valid_target(c, all) { return Err(UNVERIFIED); }
-                    return send(image, inventory, all, due, now, c, buckme::ID);
+                    return send(image, inventory, all, due, now, c, buckme::id());
                 }
                 drop(job);
                 return super::deposit_business(image, inventory, all, due)
@@ -125,7 +125,7 @@ pub(crate) unsafe fn begin(image: usize, inventory: u32, all: &[Item], due: u64,
                 || crate::shop::children(image, inventory, empty.parent).iter().any(|v| v.id == CASH) {
                 return Err(UNVERIFIED);
             }
-            (empty, buckme::ID)
+            (empty, buckme::id())
         } else {
             alternate(&p, all, |(parent, slot)| super::find(image, inventory, parent, CASH, slot))
                 .ok_or(UNVERIFIED)?
@@ -154,7 +154,7 @@ unsafe fn send(image: usize, inventory: u32, all: &[Item], due: u64, now: u64, t
 
 impl Receipt {
     pub(crate) fn destination(&self) -> &'static str {
-        if self.bank == buckme::ID { "BuckMe" } else { "your bank" }
+        if self.bank == buckme::id() { "BuckMe" } else { "your bank" }
     }
 
     // Never persist a request handle. An empty BuckMe slot has no cash GUID.
@@ -175,7 +175,7 @@ impl Receipt {
         let slot = slot.parse().ok()?;
         if matches!(bank, 0 | super::WALLET) || amount == 0 || amount > room(bank, count) { return None; }
         let guid = if count == 0 {
-            if bank != buckme::ID || *key != "-" || slot != BUCKME_SLOT { return None; }
+            if bank != buckme::id() || *key != "-" || slot != BUCKME_SLOT { return None; }
             [0; 4]
         } else {
             if count <= 0 { return None; }
@@ -273,11 +273,11 @@ mod tests {
     use daily::Result::*;
 
     const HOLDER: [u32; 4] = [0x8000_0000, 0, 2, 3];
-    const BANK: Item = Item { id: buckme::ID, guid: [0x8000_0000, 0, 4, 5], parent: HOLDER, slot: 0x58dd_14da, count: 1 };
+    const BANK: Item = Item { id: 0x00fc_0216, guid: [0x8000_0000, 0, 4, 5], parent: HOLDER, slot: 0x58dd_14da, count: 1 };
     const CASH_ITEM: Item = Item { id: CASH, guid: [0x8000_0000, 0, 6, 7], parent: BANK.guid, slot: BUCKME_SLOT, count: 500 };
 
     fn receipt(target: Item) -> Receipt {
-        Receipt { target, bank: buckme::ID, amount: 500, held: false,
+        Receipt { target, bank: buckme::id(), amount: 500, held: false,
             live: Some(Live { save: 3, inventory: 2, request: 1, sent: 100, before: vec![target] }) }
     }
 
@@ -350,7 +350,7 @@ mod tests {
         assert!(alternate(&p, &all, |_| None).is_none());
         p.mine.pop();
         assert!(alternate(&p, &all, |_| Some(second.guid)).is_none());
-        for id in [0, super::super::WALLET, buckme::ID] {
+        for id in [0, super::super::WALLET, buckme::id()] {
             p.ids[0].1 = id;
             assert!(alternate(&p, &all, |_| Some(first.guid)).is_none());
         }

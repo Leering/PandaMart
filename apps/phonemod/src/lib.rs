@@ -41,6 +41,8 @@ mod shopmoney;
 mod shopnames;
 #[path = "../../larp/src/shopprobe.rs"]
 mod shopprobe;
+#[path = "../../larp/src/q6moneylog.rs"]
+mod q6moneylog;
 #[path = "../../larp/src/shopprompt.rs"]
 mod shopprompt;
 #[path = "../../larp/src/shophud.rs"]

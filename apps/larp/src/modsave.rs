@@ -591,7 +591,9 @@ pub(crate) unsafe fn tick(image: usize, handler: usize, now: u64) {
         unsafe {
             let all = crate::shopmoney::stacks(image, inventory);
             sample(image, inventory, &all);
-            if stable && crate::shopempire::island_credit_outstanding() {
+            if stable && crate::shopmoney::tx_test(image, inventory, &all, now) {
+                // (research: Q6's naming test, a few dollars soon after a load)
+            } else if stable && crate::shopempire::island_credit_outstanding() {
                 if let Some(text) = crate::shopempire::island_settle(image, inventory, now) {
                     sample(image, inventory, &crate::shopmoney::stacks(image, inventory));
                     crate::shoprooms::islandcollect::notice(text, now);

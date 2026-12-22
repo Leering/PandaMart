@@ -189,6 +189,7 @@ fn run(dir: &Path) {
         std::thread::sleep(Duration::from_secs(60));
         let (reads, changed) = larp_hle::input::counts();
         tracing::info!("phonemod: {reads} pad reads seen, {changed} changed for the shop; {} pages copied to the phone; {}", larp_hle::phonescreen::copies(), crate::modaddr::summary());
+        tracing::info!("phonemod: updates: {}", crate::vicehook::route());
         if std::env::var("PHONEMOD_PHONE_SCREEN").as_deref() == Ok("1") {
             tracing::info!("phone screen: {}", larp_hle::phonescreen::seen());
         }

@@ -267,7 +267,8 @@ struct PhoneCalls {
 
 static SHARED: std::sync::OnceLock<PhoneCalls> = std::sync::OnceLock::new();
 
-pub(crate) fn install_shared(image: usize) {
+/// Returns whether the script observer is in place.
+pub(crate) fn install_shared(image: usize) -> bool {
     use crate::{phonegrid, shop, shoprooms};
     let calls = PhoneCalls {
         open: image + OPEN_SCREEN,
@@ -281,7 +282,7 @@ pub(crate) fn install_shared(image: usize) {
     {
         tracing::warn!("phone grid: observer unavailable on this build, trying the VISE phone API alone");
         visephone::enable(false);
-        return;
+        return false;
     }
     // SAFETY: before gameplay, on the verified build. This observer uses
     // the same context and handler ABI as shoprooms' existing observer.
@@ -289,10 +290,12 @@ pub(crate) fn install_shared(image: usize) {
         Ok(()) => {
             phonegrid::enable_shared();
             visephone::enable(true);
+            true
         }
         Err(e) => {
             tracing::warn!("phone grid: observer unavailable ({e}), trying the VISE phone API alone");
             visephone::enable(false);
+            false
         }
     }
 }
@@ -313,6 +316,11 @@ extern "win64" fn phone_event(ctx: *mut Context, handler: usize) {
             {
                 let _in_script = crate::shoprooms::enter_script_dispatch();
                 original(ctx);
+            }
+            // Only while another mod's hook holds PLAYER_PED_ID's entry.
+            #[cfg(windows)]
+            if !ctx.is_null() {
+                crate::shop::observed(handler, (*ctx).argc, (*ctx).results);
             }
             crate::shoprooms::ship_poll(handler);
             return;

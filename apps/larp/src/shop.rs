@@ -693,7 +693,7 @@ pub(crate) fn observing() -> bool {
 
 /// What stands at a function's entry and where a jump there leads, for the
 /// log. Only reads.
-fn entry_report(at: usize) -> String {
+pub(crate) fn entry_report(at: usize) -> String {
     let bytes = peek(at, 16);
     #[cfg(windows)]
     {
@@ -709,9 +709,13 @@ fn entry_report(at: usize) -> String {
 }
 
 /// Where the jumps from the function at `at` end; none if it starts with none.
-#[cfg_attr(not(windows), allow(dead_code))]
-fn jump_end(at: usize) -> Option<usize> {
+pub(crate) fn jump_end(at: usize) -> Option<usize> {
     entry_hook::destination(at, raw)
+}
+
+/// Where the first jump at `at` leads.
+pub(crate) fn jump_step(at: usize) -> Option<usize> {
+    entry_hook::step(at, raw)
 }
 
 /// Keeps the player of an observed call; false for any other native's, and

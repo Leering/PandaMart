@@ -34,6 +34,9 @@ use std::time::Instant;
 
 use larp_hle::settings::shop as menu;
 
+#[path = "shoplock.rs"]
+pub(crate) mod title_lock;
+
 const NUM_TYPES: Addr = Addr(0x3e8_e100);
 const NUM_VALUES: Addr = Addr(0x3e8_e160);
 const GET_TYPE: Addr = Addr(0x3e8_e1c0);
@@ -53,8 +56,8 @@ const BUILD: u32 = 0x6af7_83d4;
 
 /// The first bytes of the functions called directly (not natives): this
 /// build's, checked before the first call.
-const PROLOGUES: [(Addr, &[u8]); 5] = [
-    (LOCK, &[0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xec, 0x28]),
+/// (The lock itself: shoplock.rs.)
+const PROLOGUES: [(Addr, &[u8]); 4] = [
     (UNLOCK, &[0x48, 0x8b, 0x01, 0xff, 0x49, 0x10]),
     (MAKE, &[0x56, 0x57, 0x48, 0x83, 0xec, 0x48, 0x48, 0x89, 0xce]),
     (GET_TEXT, &[0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x20]),
@@ -147,7 +150,9 @@ fn c_string(at: usize, cap: usize) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// Why this build is not the one the offsets are for, if it is not.
+/// Why this build is not the one the offsets are for, if it is not. Asked
+/// inside the shop's work only, so on a script thread: a hooked lock is tried
+/// on a lock of our own (shoplock.rs).
 pub(crate) fn build_check(image: usize) -> Result<(), String> {
     if read(image, 2).as_deref() != Some(b"MZ") {
         return Err("no image header".into());
@@ -157,13 +162,7 @@ pub(crate) fn build_check(image: usize) -> Result<(), String> {
     if stamp != BUILD && !crate::modaddr::resolving() {
         return Err(format!("time stamp {stamp:#x}, not build 1794606036's {BUILD:#x}"));
     }
-    // With the native trace on, the lock's first bytes are its detour
-    // (nativetrace.rs), which takes the lock as before (run 90).
-    let traced = std::env::var_os("LARP_NATIVE_TRACE").is_some();
     for (rva, bytes) in PROLOGUES {
-        if rva == LOCK && traced {
-            continue;
-        }
         if read(image + rva, bytes.len()).as_deref() != Some(bytes) {
             return Err(format!("title+{rva:#x} does not start as expected"));
         }
@@ -171,7 +170,14 @@ pub(crate) fn build_check(image: usize) -> Result<(), String> {
     if read_u64(image + LABEL_VTABLE + 0x18) != Some((image + GET_TEXT) as u64) {
         return Err("the label string's vtable is not as expected".into());
     }
-    Ok(())
+    // With the native trace on, the lock's first bytes are its detour
+    // (nativetrace.rs), which takes the lock as before (run 90).
+    if std::env::var_os("LARP_NATIVE_TRACE").is_some() {
+        return Ok(());
+    }
+    // SAFETY: every caller is a part of the shop's work, on a script thread
+    // inside a native call.
+    unsafe { title_lock::usable(image) }
 }
 
 /// What a native handler is given (as in `shop.rs`).

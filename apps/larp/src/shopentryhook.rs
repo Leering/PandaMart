@@ -39,6 +39,11 @@ pub(super) fn destination(at: usize, read: impl Fn(usize, usize) -> Vec<u8>) -> 
     Some(to)
 }
 
+/// Where the first jump at `at` leads; none if `at` does not start with one.
+pub(super) fn step(at: usize, read: impl Fn(usize, usize) -> Vec<u8>) -> Option<usize> {
+    jump(at, &read)
+}
+
 /// Whether the function at `at` still has a start nobody jumped away from.
 fn untouched(at: usize, read: &impl Fn(usize, usize) -> Vec<u8>) -> bool {
     let b = read(at, 16);

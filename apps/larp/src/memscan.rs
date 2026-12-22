@@ -65,6 +65,18 @@ const WRITABLE: u32 = 0x04 | 0x08 | 0x40 | 0x80;
 /// Guard, no-cache and write-combine (reading those is slow or traps).
 const ODD: u32 = 0x100 | 0x200 | 0x400;
 
+/// Whether `at` lies in committed memory that may be run (shoplock.rs).
+#[cfg(windows)]
+pub(crate) fn executable(at: usize) -> bool {
+    /// The four kinds of executable pages: 0x10, 0x20, 0x40, 0x80.
+    const EXECUTABLE: u32 = 0xf0;
+    const GUARD: u32 = 0x100;
+    let mut info = Info::default();
+    // SAFETY: VirtualQuery fills `info`; the address is only looked up.
+    let got = unsafe { VirtualQuery(at, &mut info, std::mem::size_of::<Info>()) };
+    got != 0 && info.state == MEM_COMMIT && info.protect & EXECUTABLE != 0 && info.protect & GUARD == 0
+}
+
 fn read_into(at: usize, to: &mut [u8]) -> bool {
     let mut got = 0usize;
     // SAFETY: writes at most `to.len()` bytes into `to`; fails, not faults,

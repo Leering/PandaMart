@@ -1,43 +1,86 @@
-# PandaMart v7
+# PandaMart v8
 
-[**Full install ZIP**](https://github.com/Leering/PandaMart/releases/download/v7/PandaMart-v7.zip) · [**DLL only (v6.5 through v6.8 catalog required)**](https://github.com/Leering/PandaMart/releases/download/v7/phonemod-v7.dll) · [Release notes](https://github.com/Leering/PandaMart/releases/tag/v7) · [View the showcase](https://Leering.github.io/PandaMart/)
+[**Full install ZIP**](https://github.com/Leering/PandaMart/releases/download/v8/PandaMart-v8.zip) · [Release notes](https://github.com/Leering/PandaMart/releases/tag/v8) · [View the showcase](https://Leering.github.io/PandaMart/)
 
-PandaMart runs in offline story mode on Windows. Install VISE separately for the Pandakea phone icon. **Enable only one PandaMart DLL.**
+PandaMart runs in offline story mode on Windows. It is a VISE plugin and needs VISE 0.9.8 or newer. VISE is a separate download. It is not part of the ZIP. Keep one copy of PandaMart only.
 
 ## New players
 
-1. Close the game and back up your saves. Use stock [VODKA](https://github.com/skuza-oss/vodka) with **Native mods** enabled.
-2. Extract [PandaMart-v7.zip](https://github.com/Leering/PandaMart/releases/download/v7/PandaMart-v7.zip). Copy the extracted `mods` folder into the folder containing `vodka.exe`. Merge the folders if asked.
-3. Check that `mods\phonemod-v7.dll` is enabled in **Mods**. Start story mode, open the phone and press **A** on the PandaMart icon. Without VISE you can also press **Y** on the phone home screen.
+Use your own game and stock [VODKA](https://github.com/skuza-oss/vodka), with game build 1794606036. If you have the old ready-to-run edition, keep it separate. That edition already includes the mod.
 
-The full ZIP includes the DLL, settings, 266 catalog photos and the matching source. All 662 furniture photos are in the DLL. You supply the game and VODKA. If you have the old ready-to-run edition, use a separate stock VODKA install. The old edition already has PandaMart built in.
+1. Close the game and back up your saves.
+2. Install [VISE](https://github.com/letilav0/VISE) 0.9.8 or newer as its own page describes.
+3. Start the game once and check that VISE runs.
+4. Extract [PandaMart-v8.zip](https://github.com/Leering/PandaMart/releases/download/v8/PandaMart-v8.zip).
+5. Copy its `plugins` folder into the folder that contains `vise_core.dll`. Merge the folders if asked.
+6. Start story mode and open the phone.
+7. Highlight PandaMart and press **A**.
 
-On NVIDIA systems, stock VODKA checks its driver profile at startup and writes the shader heap setting if needed.
+Check these paths in the folder that contains `vise_core.dll`:
 
-## Updating PandaMart
+- `plugins\phonemod.asi`
+- `plugins\pandamart.ini`
+- `plugins\catalog\`
 
-1. Close the game. Back up your game saves, `phonemod-saves` and `mods\pandamart.ini`. Keep both sets of saves in place.
-2. Move older PandaMart plugins (`phonemod*.dll` or `phonemod.asi`) out of your mods folders. Leave other mods alone.
-3. **Already have the full v6.5 through v6.8 catalog?** Copy just [phonemod-v7.dll](https://github.com/Leering/PandaMart/releases/download/v7/phonemod-v7.dll) into `mods`. The 266 catalog photos are the same.
-   - Otherwise, extract the [full v7 ZIP](https://github.com/Leering/PandaMart/releases/download/v7/PandaMart-v7.zip). Merge its `mods` folder beside `vodka.exe` and replace old catalog files. Choose **Skip** for `pandamart.ini` to keep your settings.
-4. Check that `phonemod-v7.dll` is the only PandaMart plugin enabled. Running two versions at once can hide map markers.
+VISE loads PandaMart. You do not need VODKA's Native mods switch, and you do not enable PandaMart in the Mods tab.
 
-**Custom settings** carry over. Missing prices use their defaults. To set your own dealer prices, copy the `[dealer]` section from the v7 ZIP into your `pandamart.ini` while the game is closed. Each price covers one order. Use `0` for a free order or `default` to restore its price.
+The ZIP includes the settings, 272 catalog photos and the matching source. All 662 furniture photos are in the plugin file. On NVIDIA systems, stock VODKA checks its driver profile at startup and writes the shader heap setting if needed.
 
-[Installation help](PandaMartDLL/README.txt) covers older saves, VISE, ViceHook and the target game build.
+## Updating from v7 or older
 
-## What's new in v7
+Older versions were a file such as `phonemod-v7.dll` in the `mods` folder beside `vodka.exe`. v8 does not start from there. Everybody takes the full ZIP.
 
-The captain is in charge of the ship. Your legs report to you.
+1. Close the game. Back up your game saves, `mods\phonemod-saves` and `mods\pandamart.ini`. Leave your saves in place.
+2. If you do not have VISE 0.9.8 or newer, install it.
+3. Move older PandaMart files (`phonemod*.dll` or `phonemod.asi`) out of your mods folders, or disable them in VODKA's **Mods** tab. Leave other mods alone.
+4. Extract [PandaMart-v8.zip](https://github.com/Leering/PandaMart/releases/download/v8/PandaMart-v8.zip).
+5. Copy its `plugins` folder into the folder that contains `vise_core.dll`.
+6. To keep your settings, copy `mods\pandamart.ini` over `plugins\pandamart.ini`.
+7. If you have `mods\phonemod.ini`, copy it into `plugins`.
 
-- **Walking on board.** The game handles walking, turning and sprinting on supported decks. The floor moves with the hull while you steer your character.
-- **Lift rides.** The lift waits for your footing to settle before moving. This reduces the dip when you step in from the lower decks.
-- **Pool deck.** The captain can keep the ship moving between waves after checking the water below and the route ahead. This addresses a brief pause that showed up near the pool.
-- **Backup controls.** If the moving floors are unavailable, the previous walking controls stay on. Reaching a wall or the edge of a mapped walkway can also switch you back for the rest of that boarding.
+Do not move `phonemod-saves`. PandaMart finds `mods\phonemod-saves` by itself and keeps using it. Your homes, money and businesses do not change. Missing prices use the new defaults.
 
-We tested 14 routes with scripted controller input, including the lower stairs and both lifts. We also checked walking, sprinting, turning and opening the weapon wheel at anchor and under sail.
+After step 6, PandaMart no longer reads `mods\pandamart.ini` or `mods\catalog`. You can delete those two once the game runs.
 
-**Cruise ship beta. No refunds.** Some rooms and routes are unfinished. You may still feel an occasional hitch on board. To use the previous walking controls, add `PHONEMOD_CRUISE_NATIVE_WALK=0` to `mods\phonemod.ini` and restart the game.
+If a v7 file stays enabled, it runs beside v8. Two copies can hide map markers and interfere with the phone.
+
+[Installation help](PandaMartDLL/README.txt) covers saves, VISE, ViceHook and the target game build.
+
+## What's new in v8
+
+- **Your own home.** Draw a home of up to five floors, preview it on a building plot and buy it. Open **Services → Design office** for directions to the Vice Seven lobby. At the scale model, hold **Y** (**F** on keyboard by default). Drawing is free.
+- **Private office.** Open **Services → Private office** for Mina Park, your personal assistant. Invite a guest and host a house party, car show, island reception or yacht party. Meetings open storefront discounts and a private car auction.
+- **The Motor Gallery.** $2,500,000 by default. Three floors of turntables show cars from your garages. Take the lift at Sunrise Premium Autos. It is for display only.
+- **VISE plugin.** PandaMart now places its hooks through VISE. Your saves, settings and prices carry over.
+- **Two new homes.** Starfish Island Mansion, $3,250,000, and Lake Tallaloko Bungalow, $325,000, by default.
+- **Car at my door.** Set a destination, then choose it in Mina's office inside a home you own. Leave home within three minutes.
+- **Fixes.** A Jubilee delivered without its parts is repaired from its factory preset. The Submersible shows as Unavailable and you are not charged. It is unavailable in this game build.
+
+### Your own home
+
+| Building plot | Price | How to get there |
+| --- | ---: | --- |
+| Watson Bay | $850,000 | By road |
+| West Key | $1,700,000 | By boat or helicopter |
+
+You also pay for each square metre of all floors and the garage, $2,500 by default. Upper floors, Light marble and furniture add to the price. The page on your phone shows the full price. You can own one home on a plot.
+
+Known limits of drawn homes:
+
+- A bed in your own home does not save the game yet. Save elsewhere.
+- After loading, the game can place you away from your home.
+- All floors have the same outline.
+- A house has at most 24 lamps, so a large one can have unlit rooms and halls.
+- The lobby model of a large house can show only its lower floors. Some furniture is not on the model. The home on your plot has all of it.
+
+If the game closes while your home loads, the next start builds it again. After two such starts in a row, hold **Y** at the plot to build it. Your home and money stay in your save.
+
+## Included from v7
+
+- **Walking on board.** The game handles walking, sprinting and turning on equipped decks of the cruise ship. The floor travels with you.
+- **Lift rides.** The lift waits for your footing to settle before moving.
+
+**Cruise ship beta. No refunds.** Some rooms and routes are unfinished. To use the previous walking controls, add `PHONEMOD_CRUISE_NATIVE_WALK=0` to `plugins\phonemod.ini` and restart the game.
 
 ## Included from v6.8
 
@@ -68,7 +111,7 @@ We put the driver, the tailor and the medics under **Services**. From **Vehicles
 - **Pandakea** has 662 photographed items across 124 departments. Preview, rotate and place furniture in a home you own. You pay when you confirm. Move supported upgrades or put them in storage and bring them back for free.
 - **BuckMe** checks large balances and business payouts after sleep and reload. Buying a sandwich to prove you have money was never company policy.
 - **Helicopter pickups** can use your purchased Panda Key helipad.
-- **The phone** has separate PandaMart and Pandakea icons with VISE. There are 13 language catalogs. Some department names and descriptions remain in English.
+- **Languages.** There are 13 language catalogs. Some department names and descriptions remain in English.
 
 ## Included from v6
 
@@ -94,11 +137,9 @@ The first four upgrades unlock **Sell all stock (-20%)**. The gym is optional. T
 
 If `phonemod.log` says `business: off`, close the game. Restart with only PandaMart enabled and try the coffee shop. If it works, turn the other mods back on one by one. If it still fails, share a fresh log with personal details removed. Keep your save.
 
-## ViceHook and VISE
+## ViceHook
 
-Standalone ViceHook is optional. We tested PandaMart v6.5 with ACDevkit ViceHook 0.3.5 alone and alongside VISE 0.6.0. VISE gives PandaMart and Pandakea separate phone icons. Without VISE, select **Edit furniture** at a supported home and press **Y** or **F** to open the catalog.
-
-If you see a startup warning naming ViceHook, save `phonemod.log`, close the game and disable the standalone copy named in the warning. Keep VISE's bridge enabled.
+Standalone ViceHook is optional. PandaMart v6.5 used ACDevkit ViceHook 0.3.5 in testing. If a startup warning names ViceHook, save `phonemod.log`, close the game and disable the standalone copy named in the warning. Keep VISE's own bridge in place.
 
 ## Included from v5.2
 
@@ -123,9 +164,8 @@ The two v5.2 homes include a map marker and two photos. Choose **Customize** for
 - **Three homes** — Gellhorn Motor Lodge ($35,000), East Grace House ($395,000) and Vice Seven Sky Loft ($1,800,000) join the catalog. Open **Customize** for each home's upgrades. Watson Bay House owners can also try the gate or yard entrance. Hold **Y** at the prompt.
 - **Private properties** — PandaMart clears ambient occupants from owned rooms and their immediate grounds as you visit. Hired teams, companions, police and mission characters stay. Delights Cabaret now uses the same automatic rule. At Gellhorn, use the marked front doors facing the parking lot.
 - **Seven new businesses** — Legal businesses automatically deposit full days of earnings into your unlocked BuckMe account. Hold **Y** on site to collect early. If the bank is full, the business holds up to two days of earnings, or four with the Night safe.
-- **VISE phone support** — PandaMart uses the native VISE phone API when available. Choose the PandaMart icon on the page where VISE places it. The standalone DLL still works without VISE.
 - **Vehicle removal** — In **My Vehicles**, refresh the parked list and check the garage and serial before choosing **Review removal**. **Remove permanently** cannot be undone and pays no refund.
-- **Custom prices** — Edit `[vehicles]` and `[garages]` in `mods\pandamart.ini` while the game is closed. Use a model name such as `bmx = 1234` or `mammatus = 7654`. Use `default` for a model's regular price. Older settings files still work.
+- **Custom prices** — Edit `[vehicles]` and `[garages]` in `plugins\pandamart.ini` while the game is closed. Use a model name such as `bmx = 1234` or `mammatus = 7654`. Use `default` for a model's regular price. Older settings files still work.
 
 ### Home gyms
 
@@ -149,11 +189,21 @@ Optional upgrades include **Private Security** ($2,000,000), **Party Boat** ($50
 
 ## Help
 
-- **Missing app or map icons?** Check **Mods** for duplicate PandaMart versions. For-sale markers appear on the full map. Nearby properties you own also appear on the minimap.
-- **Using VISE?** Leave the grid icon enabled. Remove any old `LARP_SHOP_PHONE_GRIDAPP=0` line in `mods\phonemod.ini`. If VISE loads late, try `PHONEMOD_VISE=1` in that file and leave the optional VISE native tracer off.
-- **Reporting a problem?** Open **Settings → Game & Paths → Data Directory** in VODKA. Copy `phonemod.log` before restarting. If you use VISE, include `vise.log` from the same launch and both version numbers. Remove personal details before sharing.
+If PandaMart cannot start, a small window says why and the game runs on without it.
+
+| Message says | What to do |
+| --- | --- |
+| It needs VISE 0.9.8 or newer | Install or update VISE, then start the game again. |
+| Its file is in the wrong folder | Move the file to VISE's `plugins` folder. Its name must end in `.asi`. |
+| The installed VISE does not fit | Update VISE and PandaMart. Your homes, money and businesses stay in your save. |
+
+- **No message and no app?** Look for `phonemod: on after` in `phonemod.log`. If it is there, check that only one PandaMart file is loaded. Then check which grid page VISE gave the app. Remove any old `LARP_SHOP_PHONE_GRIDAPP=0` line in `phonemod.ini`.
+- **Where is the log?** `phonemod.log` is in the folder that holds `phonemod-saves`: `plugins` for a new install, `mods` after an update.
+- **Reporting a problem?** Copy `phonemod.log` before you restart, because each start writes a new one. Include `vise.log` from the same launch. Remove personal details before sharing.
 
 ## Earlier versions
+
+**v7** · [Full install ZIP](https://github.com/Leering/PandaMart/releases/download/v7/PandaMart-v7.zip) · [DLL update](https://github.com/Leering/PandaMart/releases/download/v7/phonemod-v7.dll) · [Release notes](https://github.com/Leering/PandaMart/releases/tag/v7) · [Source](https://github.com/Leering/PandaMart/archive/refs/tags/v7.zip) · [Build assets](https://github.com/Leering/PandaMart/releases/download/v7/PandaMart-v7-build-assets.zip)
 
 **v6.8** · [Full install ZIP](https://github.com/Leering/PandaMart/releases/download/v6.8/PandaMart-v6.8.zip) · [DLL update](https://github.com/Leering/PandaMart/releases/download/v6.8/phonemod-v6.8.dll) · [Release notes](https://github.com/Leering/PandaMart/releases/tag/v6.8) · [Source](https://github.com/Leering/PandaMart/archive/refs/tags/v6.8.zip) · [Build assets](https://github.com/Leering/PandaMart/releases/download/v6.8/PandaMart-v6.8-build-assets.zip)
 
@@ -185,15 +235,14 @@ Optional upgrades include **Private Security** ($2,000,000), **Party Boat** ($50
 
 | File | SHA-256 |
 | --- | --- |
-| `phonemod-v7.dll` | `2dda7a576a01f6ebc6d6a8033e99b91cdeb9d4291b9da9aa64f0d69bb4f130de` |
-| `PandaMart-v7.zip` | `ebece03e31904485d524ae5d978cad95c4f8ef0bfaa577a9b03cece9c2a8f4f5` |
-| `PandaMart-v7-build-assets.zip` | `b4c8706e74602c1e10aeb0678d12ab43427298d6ac0a146dcbd3ce4c6abf07c7` |
+| `PandaMart-v8.zip` | `2d94928f734d1322f9f81bba1fbfa65606c979722c25d1f4d044420919123a99` |
+| `PandaMart-v8-build-assets.zip` | `2d1370ee50d5efaf471cb235e96ac42573802062934e30992f5cd3dd81d1d619` |
 
 [SHA256SUMS.txt](PandaMartDLL/SHA256SUMS.txt) lists the files inside the full ZIP.
 
 ## Source and licences
 
-[Browse the v7 source](https://github.com/Leering/PandaMart/tree/v7) or [download the source ZIP](https://github.com/Leering/PandaMart/archive/refs/tags/v7.zip), including build scripts and shaders. To rebuild the DLL with all 662 furniture photos, also download the [build assets](https://github.com/Leering/PandaMart/releases/download/v7/PandaMart-v7-build-assets.zip) and follow the [rebuild instructions](PandaMartDLL/README.txt). Players can skip the build assets.
+[Browse the v8 source](https://github.com/Leering/PandaMart/tree/v8) or [download the source ZIP](https://github.com/Leering/PandaMart/archive/refs/tags/v8.zip), including build scripts and shaders. To rebuild the plugin with all 662 furniture photos, also download the [build assets](https://github.com/Leering/PandaMart/releases/download/v8/PandaMart-v8-build-assets.zip) and follow the [rebuild instructions](PandaMartDLL/README.txt). Players can skip the build assets.
 
 - Leering holds the 2026 copyright on PandaMart's own files and licenses them under the MIT licence.
 - VODKA, larp and VIctory use GPL-3.0-or-later. The combined work is covered by the GPL.

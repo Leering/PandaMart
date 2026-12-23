@@ -18,6 +18,8 @@
 mod lotpage;
 #[path = "pandakea.rs"]
 mod pandakea;
+#[path = "plotpage.rs"]
+mod plotpage;
 
 use std::time::{Duration, Instant};
 
@@ -49,7 +51,7 @@ const TABS: [(&str, &[&str]); 8] = [
     ("Drugs", &["Empire"]),
     ("Bribes", &["Bribes"]),
     ("Guards", &["Bodyguards"]),
-    ("Services", &["Private transport", "Medical cover", "Arms dealer"]),
+    ("Services", &["Private office", "Private transport", "Medical cover", "Arms dealer", "Design office"]),
     ("Pets", &["Predators", "Cats", "Dogs", "Birds", "Reptiles", "Exotics"]),
 ];
 
@@ -74,6 +76,7 @@ enum Level {
 #[derive(Default)]
 struct App {
     lot: lotpage::Browser,
+    plot: plotpage::Cursor,
     pandakea: Option<pandakea::Browser>,
     open: bool,
     level: Level,
@@ -357,7 +360,7 @@ fn tab_line(tab: &str) -> Option<&'static str> {
         "Drugs" => Some("Operations make stock as game time passes. Load it at the door and sell it to a buyer."),
         "Bribes" => Some("Arrangements with the police, paid by the job. Some prices depend on your wanted level or the distance to your map marker."),
         "Guards" => Some("Hire up to three bodyguards for your personal protection."),
-        "Services" => Some("Book a chauffeur or helicopter, get PandaMed Platinum cover, or call the arms dealer for weapons and luxury clothing."),
+        "Services" => Some("See Mina Park for events and private sales. Book a ride, get PandaMed Platinum cover, call the arms dealer or visit the design office."),
         _ => None,
     }
 }
@@ -384,8 +387,10 @@ fn count_line(group: &str, n: usize) -> String {
         "Businesses" => "Every one of them legitimate.",
         "Empire" => "The less said, the better.",
         "Bodyguards" => "They do not discuss their work.",
+        "Private office" => "Mina remembers the names. You take the credit.",
         "Medical cover" => "We make house calls. In reverse.",
         "Arms dealer" => "Dress to kill.",
+        "Design office" => "Free directions to the Vice Seven lobby.",
         "Bribes" => "Strictly donations.",
         "Predators" => "Upper homes. House-trained.",
         "Cats" => "Any home. Ask the cat.",
@@ -454,6 +459,7 @@ fn open_app(browser: Option<pandakea::Browser>) {
         a.open = true;
         a.acquisition = None;
         a.lot = Default::default();
+        a.plot = plotpage::Cursor::new(!showroom && shop::plotsale::now().is_some());
         a.level = Level::Home;
         a.repeat = None;
         // Whatever is held now (the A that opened the app) is not a press
@@ -477,6 +483,7 @@ fn open_app(browser: Option<pandakea::Browser>) {
 }
 
 pub(super) fn close() {
+    shop::slip::shows(None);
     let was = with(|a| {
         if shop::vise_managed() {
             // Invalidate the worker's frame before the script releases the token.
@@ -810,6 +817,7 @@ fn follow_screen(now: shop::Screen) {
 /// Drop the displayed frame as well as any pending paint. A peer can
 /// claim the phone without a screen transition or another controller poll.
 pub(super) fn interrupt() {
+    shop::slip::shows(None);
     let was_open = with(|a| {
         PANEL.store(false, std::sync::atomic::Ordering::Release);
         shop::set_phone_page(false);
@@ -833,6 +841,7 @@ pub(crate) fn screen_changed() {
     if s != shop::Screen::Home && shop::vise_managed() {
         interrupt();
     } else if s != shop::Screen::Home && with(|a| a.open) {
+        shop::slip::shows(None);
         with(|a| {
             shop::set_phone_page(false);
             a.open = false;
@@ -992,7 +1001,7 @@ mod navigation_tests {
 
     #[test]
     fn services_are_separate_from_vehicle_sales_and_bodyguards() {
-        for name in ["Private transport", "Medical cover", "Arms dealer"] {
+        for name in ["Private office", "Private transport", "Medical cover", "Arms dealer", "Design office"] {
             assert_eq!(TABS[tab_of(name)].0, "Services");
             assert_eq!(TABS.iter().filter(|t| t.1.contains(&name)).count(), 1);
         }
@@ -1104,7 +1113,7 @@ fn act_on(act: u32) {
     let moves = UP | DOWN | LEFT | RIGHT | PREV_PAGE | NEXT_PAGE;
     with(|a| {
         // Ownership can change between reading the pad and building the list.
-        if !a.open || shop::vise_blocked() || lotpage::act(a, act) { return; }
+        if !a.open || shop::vise_blocked() || plotpage::act(a, act) || lotpage::act(a, act) { return; }
         let at_text;
         match a.level {
             Level::Home => {
@@ -1185,7 +1194,11 @@ fn act_on(act: u32) {
                 } else if act & CONFIRM != 0 && live.get(a.item_at).is_some_and(|x| x.target == Target::Link || (x.key != a.item && opens(x.key))) {
                     // A link only opens the other listing, even if it has no child buttons.
                     let to = live[a.item_at].key;
-                    a.came_from.push((a.item, a.item_at));
+                    if let Some(at) = a.came_from.iter().position(|&(page, _)| page == to) {
+                        a.came_from.truncate(at);
+                    } else {
+                        a.came_from.push((a.item, a.item_at));
+                    }
                     a.item = to;
                     a.item_at = 0;
                 } else if act & CONFIRM != 0 {
@@ -1300,6 +1313,11 @@ fn redraw() {
             let ring_off = if grid { None } else { chosen() };
             let selected = if grid { cursor() == home_slot } else { ring_off.is_some() };
             return (a.icon && on_home()).then(|| Page { title: "PandaMart".into(), home_icon: true, home_slot, lucia: shop::lucia(), home_selected: selected, ring_off, game_ring: grid, no_badge: grid || dpad(), ..Page::default() });
+        }
+        if a.plot.open {
+            let notice = a.notice.as_ref().map(|(t, _)| t.clone());
+            let refused = notice.is_some() && a.notice_refused;
+            if let Some(page) = plotpage::page(a, cash.clone(), notice, refused) { return Some(page); }
         }
         let notice = a.notice.as_ref().map(|(t, _)| t.clone());
         let notice_refused = notice.is_some() && a.notice_refused;
@@ -1545,6 +1563,7 @@ fn publish(page: Page) {
             a.open && a.pandakea.is_some() == page.showroom.is_some()
         };
         if matches && !shop::vise_blocked() {
+            shop::slip::shows(page.offer);
             screen::show(page);
         }
     });

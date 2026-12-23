@@ -3,7 +3,7 @@
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
-use super::{GamepadState, give, note_walk};
+use super::{GamepadState, furniture, give, note_walk};
 use crate::settings::menu;
 use crate::title;
 
@@ -45,14 +45,9 @@ pub fn install(title_base: usize) -> Result<(), String> {
     let table = unsafe { *(input as *const *mut usize) };
     // SAFETY: slots 4..6 of IGameInput take these signatures.
     unsafe {
-        let was = title::swap_slot(table.add(CURRENT) as usize, current as *const () as usize).ok_or("the input object's table is not writable")?;
-        ORIGINAL_CURRENT.store(was, Ordering::Release);
-        if let Some(was) = title::swap_slot(table.add(NEXT) as usize, next as *const () as usize) {
-            ORIGINAL_NEXT.store(was, Ordering::Release);
-        }
-        if let Some(was) = title::swap_slot(table.add(PREVIOUS) as usize, previous as *const () as usize) {
-            ORIGINAL_PREVIOUS.store(was, Ordering::Release);
-        }
+        title::wrap_slot(table.add(CURRENT) as usize, current as *const () as usize, &ORIGINAL_CURRENT).ok_or("the input object's table is not writable")?;
+        let _ = title::wrap_slot(table.add(NEXT) as usize, next as *const () as usize, &ORIGINAL_NEXT);
+        let _ = title::wrap_slot(table.add(PREVIOUS) as usize, previous as *const () as usize, &ORIGINAL_PREVIOUS);
         let release: unsafe extern "system" fn(*mut c_void) -> u32 = std::mem::transmute(*table.add(2));
         release(input);
     }
@@ -74,9 +69,8 @@ fn reading(out: *mut *mut c_void) {
     // SAFETY: IGameInputReading methods, matching the loader's READING table.
     unsafe {
         let table = *(r as *const *mut usize);
-        match title::swap_slot(table.add(GAMEPAD_STATE) as usize, gamepad_state as *const () as usize) {
-            Some(was) => {
-                ORIGINAL_STATE.store(was, Ordering::Release);
+        match title::wrap_slot(table.add(GAMEPAD_STATE) as usize, gamepad_state as *const () as usize, &ORIGINAL_STATE) {
+            Some(_) => {
                 tracing::info!("input: the readings' gamepad state is wrapped");
                 // Publish the forwarding addresses before other readers can
                 // observe our wrappers. These two methods share one policy.
@@ -104,14 +98,14 @@ fn keyboard_read(captured: bool, native: impl FnOnce() -> u32) -> u32 {
 
 unsafe extern "system" fn key_count(this: *mut c_void) -> u32 {
     // SAFETY: original GetKeyCount with its unmodified reading.
-    keyboard_read(menu::phone_owns_keys(), || unsafe {
+    keyboard_read(menu::phone_owns_keys() || furniture::editor_owns_keys(), || unsafe {
         std::mem::transmute::<usize, Count>(ORIGINAL_COUNT.load(Ordering::Acquire))(this)
     })
 }
 
 unsafe extern "system" fn key_state(this: *mut c_void, count: u32, out: *mut c_void) -> u32 {
     // SAFETY: forward GetKeyState with the caller's original buffer.
-    keyboard_read(menu::phone_owns_keys(), || unsafe {
+    keyboard_read(menu::phone_owns_keys() || furniture::editor_owns_keys(), || unsafe {
         std::mem::transmute::<usize, Keys>(ORIGINAL_KEYS.load(Ordering::Acquire))(this, count, out)
     })
 }

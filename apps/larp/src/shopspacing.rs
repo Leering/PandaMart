@@ -1,7 +1,11 @@
 //! Check new catalogue locations against every existing property and each other.
 //! Measure across the map so different floors of one building count as neighbours.
 
-use crate::{business::BUSINESSES, shopempire::OPS, shopentry::WAYS, shopisland, shoprooms::hangar};
+use crate::{
+    business::BUSINESSES, shopempire::OPS,
+    shopentry::{DIABLO_GARAGE, PEGASSI_GARAGE, PERSISTENCE_GARAGE, WAYS},
+    shopisland, shoprooms::hangar,
+};
 
 #[test]
 fn new_listings_respect_the_property_spacing_policy() {
@@ -11,12 +15,8 @@ fn new_listings_respect_the_property_spacing_policy() {
     const OLD_BUSINESSES: usize = 14;
     const OLD_OPS: usize = 5;
 
-    // These older locations have no WAYS row. The garage map points come
-    // from shopphotos::LOOSE_GARAGES (CptnTrainer map data, CC BY 4.0).
+    // These older locations have no WAYS row.
     let mut sites = vec![
-        ("Persistence Road Garage", [-1709.16, 2633.99], false),
-        ("Diablo Roofing", [-1364.96, -378.16], false),
-        ("Pegassi Residences Garage", [-2.88, -1002.5], false),
         ("Northern Airfield", [hangar::PICKUP[0], hangar::PICKUP[1]], false),
         // Fixed berths, home port, jetty and first bay from shopyacht,
         // shopcruise and shoplot. A player's actual ships and cars move.
@@ -29,7 +29,9 @@ fn new_listings_respect_the_property_spacing_policy() {
     ];
     for (i, way) in WAYS.iter().enumerate() {
         let [x, y, ..] = way.door();
-        sites.push((way.name, [x, y], i >= OLD_WAYS));
+        // These three garages were already sold in v5. Only their doors are new.
+        let old_garage = matches!(way.key, DIABLO_GARAGE | PEGASSI_GARAGE | PERSISTENCE_GARAGE);
+        sites.push((way.name, [x, y], i >= OLD_WAYS && !old_garage));
     }
     for (i, business) in BUSINESSES.iter().enumerate() {
         let [x, y, z, _] = business.spot;
@@ -41,6 +43,8 @@ fn new_listings_respect_the_property_spacing_policy() {
         sites.push((op.name, [x, y], i >= OLD_OPS));
     }
     // Check the selected site even while the listing is in development.
+    let [x, y, _] = crate::shoprooms::gallery::ENTRANCE;
+    sites.push((crate::shoprooms::gallery::NAME, [x, y], true));
     let [x, y, _] = shopisland::SITE;
     sites.push((shopisland::NAME, [x, y], true));
 

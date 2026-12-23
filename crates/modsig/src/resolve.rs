@@ -150,9 +150,15 @@ impl Report {
     }
 }
 
-/// Resolves `entries` in order against `image`.
+/// Resolves `entries` in order against `image`; the native handlers are
+/// found by a scan of the image for functions that name an id.
 pub fn resolve(image: &Image, entries: &[Entry]) -> Report {
-    let natives = Natives::scan(image);
+    resolve_given(image, entries, &Natives::scan(image))
+}
+
+/// As [`resolve`], with the native handlers given (VISE's list): the image
+/// is not scanned for them.
+pub fn resolve_given(image: &Image, entries: &[Entry], natives: &Natives) -> Report {
     let mut done: HashMap<&'static str, u32> = HashMap::new();
     let mut out = Vec::with_capacity(entries.len());
     for e in entries {
@@ -166,7 +172,7 @@ pub fn resolve(image: &Image, entries: &[Entry]) -> Report {
                 let mut last = Err(Miss::NotFound);
                 let mut via = String::from("-");
                 for (i, sig) in sigs.iter().enumerate() {
-                    last = run_sig(image, &natives, &done, sig);
+                    last = run_sig(image, natives, &done, sig);
                     if last.is_ok() {
                         via = format!("sig {i}");
                         break;

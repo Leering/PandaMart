@@ -13,17 +13,17 @@
 //! the lines read "<script hash>:<rva>". `LARP_NATIVE_TRACE_SCRIPTS=<name
 //! hash>,...` (hex): only those scripts' calls are counted.
 
-use crate::modaddr::Addr;
+use crate::modaddr::{Addr, internal};
 use std::io::Write as _;
 use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 /// The title's general lock function and its first instructions (six
 /// pushes: no relative operand).
-const LOCK_FN: Addr = Addr(0x4b40);
+const LOCK_FN: Addr = internal::LOCK;
 const LOCK_ENTRY: &[u8] = &[0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x55, 0x53];
 /// The lock the native handlers take.
-const NATIVE_LOCK: Addr = Addr(0xaad_44e0);
+const NATIVE_LOCK: Addr = internal::COMMAND_LOCK;
 /// A native counted this often or less is listed each second it moves.
 const RARE: u32 = 400;
 

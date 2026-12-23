@@ -1,14 +1,15 @@
 //! Isolated, copied-save comparison. Only the explicitly staged test boat
 //! and deck are driven. Boarding is the sole player write in this trial.
+use crate::modaddr::vise;
 use super::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 type Entity = [u64; 2];
-const ANCHOR: Addr = Addr(0x4a8_e620);
-const COLLISION: Addr = Addr(0x3c1_34d0);
-const DISABLED: Addr = Addr(0x3c0_9ca0);
-const VELOCITY: Addr = Addr(0x3c1_4f10);
-const SPEED_VECTOR: Addr = Addr(0x3c0_a880);
+const ANCHOR: Addr = vise::VEHICLE::SET_BOAT_ANCHOR;
+const COLLISION: Addr = vise::ENTITY::SET_ENTITY_COLLISION;
+const DISABLED: Addr = vise::ENTITY::GET_ENTITY_COLLISION_DISABLED;
+const VELOCITY: Addr = vise::ENTITY::SET_ENTITY_VELOCITY;
+const SPEED_VECTOR: Addr = vise::ENTITY::GET_ENTITY_SPEED_VECTOR;
 const STANDING_Z: f32 = 3.007;
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 static TEST: Mutex<Option<Trial>> = Mutex::new(None);

@@ -7,19 +7,19 @@
 //! (phone-mod\FINDINGS.md). This probe only READS: every five seconds it
 //! logs the player's handle, position, money and inventory id.
 
-use crate::modaddr::Addr;
+use crate::modaddr::{Addr, internal, vise};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::time::Instant;
 
 /// Handlers by their offsets in the image (build 1794606036).
-const PLAYER_PED_ID: Addr = Addr(0x450_4480);
-const GET_ENTITY_COORDS: Addr = Addr(0x3c0_9d00);
-const GET_PED_MONEY: Addr = Addr(0x4bc_d440);
-pub(crate) const INVENTORY_ID_FROM_PED: Addr = Addr(0x3e8_a2d0);
+const PLAYER_PED_ID: Addr = vise::PLAYER::PLAYER_PED_ID;
+const GET_ENTITY_COORDS: Addr = vise::ENTITY::GET_ENTITY_COORDS;
+const GET_PED_MONEY: Addr = vise::PED::GET_PED_MONEY;
+pub(crate) const INVENTORY_ID_FROM_PED: Addr = vise::INVENTORY::_INVENTORY_GET_INVENTORY_ID_FROM_PED;
 /// Count of an item id in an inventory: (inventory, item id, bool).
-const COUNT_WITH_ITEMID: Addr = Addr(0x3e8_a820);
+const COUNT_WITH_ITEMID: Addr = vise::INVENTORY::_INVENTORY_GET_ITEM_QUANTITY_WITH_ITEMID;
 /// The add request: (inventory, struct*) -> request id.
-pub(crate) const ADD_REQUEST: Addr = Addr(0x3e8_9820);
+pub(crate) const ADD_REQUEST: Addr = vise::INVENTORY::_INVENTORY_COMMIT_ITEM_CHANGE;
 
 /// The add request's struct type and its item entry's, the kind the game's
 /// registration uses, its cost key, and where a registered vehicle goes
@@ -37,7 +37,9 @@ static SENT: AtomicBool = AtomicBool::new(false);
 /// The id the add request returned, to ask for its outcome.
 static REQUEST: AtomicU64 = AtomicU64::new(0);
 /// A request's outcome once it has ended: (inventory, request id, out[4]).
-const REQUEST_OUTCOME: Addr = Addr(0x3e8_9f60);
+/// VISE calls this id _INVENTORY_GET_ALL_KIT_INFO; here it has only been
+/// used for the outcome of a request, as above.
+const REQUEST_OUTCOME: Addr = vise::INVENTORY::_INVENTORY_GET_ALL_KIT_INFO;
 /// An item the city save owns once (the Sultan), to check the count read.
 const CONTROL_ITEM: u32 = 0x2077_09b7;
 
@@ -160,7 +162,7 @@ pub(crate) fn add_struct_default(key: u32, count: u32, cost_key: u32) -> *const 
     s.as_ptr()
 }
 
-/// A remove request (native 0x57630A15EAAA0AC4, handler 0x3e8b8b0; research
+/// A remove request (native INVENTORY::_INVENTORY_USE_STACKABLE_ITEM, handler 0x3e8b8b0; research
 /// 2026-12-11: processor FUN_1413b6f50 takes `count` from the stack and
 /// deletes it at 0). `kind`: "sold" 0x644afcbe, "removed" 0x2580f5bb.
 pub(crate) fn remove_struct(id: u32, guid: [u32; 4], count: i64, kind: u32) -> *const u64 {
@@ -176,7 +178,9 @@ pub(crate) fn remove_struct(id: u32, guid: [u32; 4], count: i64, kind: u32) -> *
     s.as_ptr()
 }
 
-pub(crate) const REMOVE_REQUEST: Addr = Addr(0x3e8_b8b0);
+/// VISE calls this id _INVENTORY_USE_STACKABLE_ITEM. Here it is the remove
+/// request built by `remove_struct`: it takes `count` from the stack.
+pub(crate) const REMOVE_REQUEST: Addr = vise::INVENTORY::_INVENTORY_USE_STACKABLE_ITEM;
 
 /// Every item of `id` under `guid`, `depth` levels down.
 ///
@@ -197,9 +201,9 @@ pub(crate) unsafe fn items_with(image: usize, inventory: u32, guid: [u32; 4], de
 /// Reads of the inventory: one item by its GUID (inventory, GUID*, out*, 0),
 /// a parent's child by index (inventory, GUID*, index, out*), and the GUID
 /// of an item id under a parent in a slot (inventory, GUID*, id, slot, out*).
-const GET_ITEM: Addr = Addr(0x3e8_a4b0);
-const ITEM_CHILD: Addr = Addr(0x3e8_a3f0);
-const GUID_FROM_ITEMID: Addr = Addr(0x3e8_a200);
+const GET_ITEM: Addr = vise::INVENTORY::INVENTORY_GET_INVENTORY_ITEM;
+const ITEM_CHILD: Addr = vise::INVENTORY::_INVENTORY_GET_INVENTORY_ITEM_CHILD;
+const GUID_FROM_ITEMID: Addr = vise::INVENTORY::INVENTORY_GET_GUID_FROM_ITEMID;
 /// A vehicle the city save owns in personal storage (baller8), to compare
 /// its rows with the bought one's.
 const OWNED_VEHICLE: [u32; 4] = [0x8000_0000, 0, 0x40d8_afd4, 0x3f1b_abaf];
@@ -303,14 +307,14 @@ static AFTER: AtomicBool = AtomicBool::new(false);
 
 /// The move request: (inventory, struct*) -> request id; its struct type,
 /// kind and second word as the game's parking sent them.
-const MOVE_REQUEST: Addr = Addr(0x3e8_afa0);
+const MOVE_REQUEST: Addr = vise::INVENTORY::_INVENTORY_MOVE_INVENTORY_ITEM;
 const MOVE_TYPE: u64 = 0x9d55_8bed_baf4_7087;
 const MOVE_KIND: u32 = 0xdfad_cfb3;
 const MOVE_WORD: u32 = 0x74b3_1be3;
 /// garage_01, garage_02, garage_03 with the vehicle spots each is said to
 /// have, and slotid_vehicle_0..2.
 pub(crate) const GARAGES: [(u32, usize); 3] = [(0xb614_395b, 1), (0x87d5_5cde, 2), (0xfb90_4456, 3)];
-const VEHICLE_SLOTS: [u32; 3] = [0x2255_fa35, 0x1142_580e, joaat(b"slotid_vehicle_2")];
+pub(crate) const VEHICLE_SLOTS: [u32; 3] = [0x2255_fa35, 0x1142_580e, joaat(b"slotid_vehicle_2")];
 
 /// The title's name hash (Jenkins one-at-a-time, lower case).
 pub(crate) const fn joaat(name: &[u8]) -> u32 {
@@ -354,10 +358,12 @@ pub(crate) fn move_struct_count(item: [u32; 4], parent: [u32; 4], slot: u32, cou
 }
 
 /// The request the title sends on a vehicle item when it is registered
-/// (flag 1) or stored (flag 0): native 0x14CF9C31606769B5, struct type
+/// (flag 1) or stored (flag 0): native INVENTORY::_INVENTORY_UNEQUIP_ITEM, struct type
 /// 0x79458ebd7706446f, kind 0x5fc0cebb, the item's GUID, the flag. The
-/// phone's personal list reads the bit it sets (0x0AAC99DD4E228B5E).
-pub(crate) const EQUIP_REQUEST: Addr = Addr(0x3e8_b790);
+/// phone's personal list reads the bit it sets (INVENTORY::_INVENTORY_GET_ITEM_IS_NEW).
+/// VISE calls this id _INVENTORY_UNEQUIP_ITEM; the title sends it with flag
+/// 1 as well as 0, as said above.
+pub(crate) const EQUIP_REQUEST: Addr = vise::INVENTORY::_INVENTORY_UNEQUIP_ITEM;
 pub(crate) fn equip_struct(item: [u32; 4], on: bool, data: u64) -> *const u64 {
     let kind = cells(4);
     kind[2] = 0x7945_8ebd_7706_446f_u64.wrapping_neg();
@@ -378,7 +384,7 @@ pub(crate) fn equip_struct(item: [u32; 4], on: bool, data: u64) -> *const u64 {
 
 /// _INVENTORY_GET_FULL_INVENTORY_ITEM_DATA (inventory, GUID*): the address
 /// of the item's attached data as a script struct, or 0.
-const FULL_DATA: Addr = Addr(0x3e8_a5d0);
+const FULL_DATA: Addr = vise::INVENTORY::_INVENTORY_GET_ITEM_DATA_WITH_GUID;
 
 /// A property can have two identical containers. Only the regular
 /// container supplies player spaces. The ambient container supplies scenery.
@@ -500,7 +506,7 @@ static BOUGHT: std::sync::Mutex<[u32; 4]> = std::sync::Mutex::new([0; 4]);
 /// VI_CREATE_VEHICLE_ASYNC: 14 cells as the title's scripts pass them
 /// (phone-mod\args-smoke.txt): model hash, position, heading, flags, a
 /// pointer and a word of the calling script.
-const CREATE_VEHICLE: Addr = Addr(0x4a8_0260);
+const CREATE_VEHICLE: Addr = vise::VEHICLE::_CREATE_VEHICLE_FROM_SETUP_ASYNC;
 /// The spawn test's result cell and our stand-in for the script's pointer.
 static SPAWN_TICKS: AtomicU64 = AtomicU64::new(0);
 static SPAWN_LOGS: AtomicU64 = AtomicU64::new(0);
@@ -847,9 +853,9 @@ fn work(original: usize) {
                     // The request's own record, through the title's two
                     // lookups (inventory by id, request by id): its state
                     // at +0xec and the bytes around it.
-                    let inventories = *((image + Addr(0xa92_2bd8)) as *const usize);
-                    let find_inventory: extern "win64" fn(usize, u32) -> usize = std::mem::transmute(image + Addr(0xb4_4d50));
-                    let find_request: extern "win64" fn(usize, u32) -> usize = std::mem::transmute(image + Addr(0xc3_8260));
+                    let inventories = *((image + internal::INVENTORIES) as *const usize);
+                    let find_inventory: extern "win64" fn(usize, u32) -> usize = std::mem::transmute(image + internal::FIND_INVENTORY);
+                    let find_request: extern "win64" fn(usize, u32) -> usize = std::mem::transmute(image + internal::FIND_REQUEST);
                     let inv = find_inventory(inventories, id);
                     if inv != 0 {
                         let record = find_request(*((inv + 0x10) as *const usize), sent as u32);
@@ -1040,9 +1046,9 @@ fn watch_request() {
     // SAFETY: the title's two lookups (inventory by id, request by id), on
     // a script thread; both only read; the record is read while it is there.
     unsafe {
-        let inventories = *((image + Addr(0xa92_2bd8)) as *const usize);
-        let find_inventory: extern "win64" fn(usize, u32) -> usize = std::mem::transmute(image + Addr(0xb4_4d50));
-        let find_request: extern "win64" fn(usize, u32) -> usize = std::mem::transmute(image + Addr(0xc3_8260));
+        let inventories = *((image + internal::INVENTORIES) as *const usize);
+        let find_inventory: extern "win64" fn(usize, u32) -> usize = std::mem::transmute(image + internal::FIND_INVENTORY);
+        let find_request: extern "win64" fn(usize, u32) -> usize = std::mem::transmute(image + internal::FIND_REQUEST);
         let inv = find_inventory(inventories, id);
         if inv == 0 {
             return;
@@ -1104,6 +1110,7 @@ pub(crate) fn install(image: usize, host_player: Option<fn() -> [u64; 2]>) -> bo
         let houses = HOUSES.iter().enumerate().map(|(n, key)| Entry { key: *key, name: format!("house_{:02}_{key:08x}", n + 1) });
         let (homes, garages): (Vec<Entry>, Vec<Entry>) = houses.partition(|e| home(e.key));
         list.extend(garages);
+        list.push(Entry { key: crate::shoprooms::gallery::KEY, name: crate::shoprooms::gallery::NAME.into() });
         list.push(Entry { key: hangar::AIRFIELD, name: "Northern Airfield & Hangar".into() });
         list.extend(homes);
         list.extend(crate::shopentry::WAYS.iter().filter(|w| crate::shopentry::is_deed(w.key))
@@ -1138,6 +1145,7 @@ pub(crate) fn install(image: usize, host_player: Option<fn() -> [u64; 2]>) -> bo
         // The parking lot (shoplot.rs).
         list.extend(crate::shoprooms::lot::rows());
         list.extend(crate::shoprooms::rides::rows());
+        list.extend(crate::shopconcierge::rows());
         list.push(Entry { key: crate::shoprooms::dealer::KEY, name: crate::shoprooms::dealer::NAME.into() });
         let valet: Vec<_> = list.iter().filter_map(|e| crate::shopvalet::action_key(e.key)
             .map(|key| Entry { key, name: format!("Call valet: {}", e.name) })).collect();
@@ -1145,6 +1153,8 @@ pub(crate) fn install(image: usize, host_player: Option<fn() -> [u64; 2]>) -> bo
         list.extend(garage_ui::rows());
         // Business and operation upgrades (shopupgrades.rs).
         list.extend(crate::business::upgrades::rows());
+        // Navigation only. Keep all existing catalogue positions intact.
+        list.push(Entry { key: waypoint::DESIGN_OFFICE, name: "Vice Seven lobby".into() });
         tracing::info!("shop: on (LARP_SHOP), {} rows on the menu's Vehicles page: vehicles, garages, homes, businesses, the empire", list.len());
         larp_hle::settings::shop::offer(list);
         crate::modsave::install();
@@ -1245,6 +1255,9 @@ pub(crate) fn install(image: usize, host_player: Option<fn() -> [u64; 2]>) -> bo
             }
         }
     }
+    // The floors of a drawn house as models. The rest is for measuring runs.
+    #[cfg(windows)]
+    crate::shoprooms::onemodel::install(image);
     if std::env::var_os("LARP_SHOP_SPAWN").is_none() {
         return true;
     }
@@ -1275,6 +1288,7 @@ enum Step {
 }
 
 struct Buy {
+    bid: Option<crate::shopconcierge::Bid>,
     step: Step,
     inventory: u32,
     key: u32,
@@ -1305,9 +1319,9 @@ static BUY_NEXT_MS: AtomicU64 = AtomicU64::new(0);
 unsafe fn request_state(image: usize, inventory: u32, sent: u64) -> Option<i32> {
     // SAFETY: the title's two lookups, which only read; on a script thread.
     unsafe {
-        let inventories = *((image + Addr(0xa92_2bd8)) as *const usize);
-        let find_inventory: extern "win64" fn(usize, u32) -> usize = std::mem::transmute(image + Addr(0xb4_4d50));
-        let find_request: extern "win64" fn(usize, u32) -> usize = std::mem::transmute(image + Addr(0xc3_8260));
+        let inventories = *((image + internal::INVENTORIES) as *const usize);
+        let find_inventory: extern "win64" fn(usize, u32) -> usize = std::mem::transmute(image + internal::FIND_INVENTORY);
+        let find_request: extern "win64" fn(usize, u32) -> usize = std::mem::transmute(image + internal::FIND_REQUEST);
         let inv = find_inventory(inventories, inventory);
         if inv == 0 {
             return None;
@@ -1395,6 +1409,9 @@ fn uses_hangar(key: u32) -> bool {
 }
 
 fn garage_eligible(key: u32) -> Result<(), String> {
+    if key == crate::shopvalet::SUBMERSIBLE {
+        return Err(crate::shopvalet::NO_SUB.into());
+    }
     if uses_hangar(key) {
         tracing::info!("shop buy: aircraft {key:#010x} refused before payment");
         return Err(crate::shopphone::AIRCRAFT_UNAVAILABLE.into());
@@ -1510,7 +1527,7 @@ unsafe fn buy_start(image: usize, key: u32) -> Result<Buy, String> {
         if request == 0 {
             return Err("The game refused the purchase.".into());
         }
-        Ok(Buy { step: Step::Add { had }, inventory, key, request, since: Instant::now(), bought: [0; 4], garage, slot, property, vehicle_type, paid_from: payer.guid, cash_before: payer.count, cash_at: (payer.parent, payer.slot), free: menu::free() && !free_key, payers: cash })
+        Ok(Buy { bid: None, step: Step::Add { had }, inventory, key, request, since: Instant::now(), bought: [0; 4], garage, slot, property, vehicle_type, paid_from: payer.guid, cash_before: payer.count, cash_at: (payer.parent, payer.slot), free: menu::free() && !free_key, payers: cash })
     }
 }
 
@@ -1681,12 +1698,22 @@ fn buy_tick() {
     // handlers are this image's and take these arguments.
     unsafe {
         let Some(b) = guard.as_mut() else {
+            // Houses and vehicles share the receipt slot. Leave user and
+            // scripted requests queued until the previous checkout finishes.
+            if !HOUSE.try_lock().is_ok_and(|h| h.is_none()) { return; }
             let wanted = menu::wanted().or_else(|| {
-                // Nothing asked and nothing under way: the next of a test's list.
-                let idle = HOUSE.try_lock().is_ok_and(|h| h.is_none());
-                if idle { HOUSE_QUEUE.lock().unwrap_or_else(|e| e.into_inner()).pop() } else { None }
+                HOUSE_QUEUE.lock().unwrap_or_else(|e| e.into_inner()).pop().map(|key| (key, menu::live(key).offer_id))
             });
-            if let Some(key) = wanted {
+            if let Some((key, offer)) = wanted {
+                if crate::shopconcierge::is_ours(key) {
+                    drop(guard);
+                    if let Some(bid) = crate::shopconcierge::act(image, key, offer) {
+                        if !prepay_at(image, bid.car, Some(bid)) {
+                            menu::status("Mina couldn't confirm the sale. No charge.");
+                        }
+                    }
+                    return;
+                }
                 // Navigation never reaches the purchase or vehicle request paths.
                 if waypoint::is_ours(key) {
                     drop(guard);
@@ -1816,7 +1843,7 @@ fn buy_tick() {
                     } else if menu::free() || home_price(key) == Some(0) {
                         crate::shopentry::buy_deed(key, 0);
                     } else if !prepay_start(image, key) {
-                        menu::status("The house is unavailable. Try again in a moment.");
+                        menu::status("The property is unavailable. Try again in a moment.");
                     }
                     return;
                 }
@@ -1852,6 +1879,15 @@ fn buy_tick() {
             }
             return;
         };
+        if let Some(bid) = b.bid {
+            if !bid.current_save() {
+                let mut paid = PAID.lock().unwrap_or_else(|e| e.into_inner());
+                if *paid == Some((bid.car, bid.price)) { *paid = None; }
+                *guard = None;
+                tracing::warn!("private sale: retired an old save's garage request");
+                return;
+            }
+        }
         let state = request_state(image, b.inventory, b.request);
         let refund = match b.step {
             Step::Refund { paid } => Some(paid),
@@ -1874,6 +1910,11 @@ fn buy_tick() {
                 let paid = get_item(image, b.inventory, b.paid_from).map_or(b.cash_before, |c| b.cash_before - c.count);
                 let parked = get_item(image, b.inventory, b.bought).is_some_and(|i| i.parent == b.garage);
                 let prepaid = PAID.lock().unwrap_or_else(|e| e.into_inner()).take().filter(|x| x.0 == b.key);
+                if let Some(bid) = b.bid {
+                    if parked && refund.is_none() && prepaid == Some((bid.car, bid.price)) {
+                        crate::shopconcierge::settled(bid);
+                    }
+                }
                 let price = match refund {
                     None if prepaid.is_some() => format!("for {}", crate::shopmoney::money(prepaid.map_or(0, |x| i64::from(x.1)))),
                     None => format!("for {}", crate::shopmoney::money(paid)),
@@ -1914,7 +1955,7 @@ fn buy_tick() {
 /// $400,000, the other account $85,000, the wallet $20,000): the beach house,
 /// the condo and the penthouse are beyond it there.
 /// The prices are shopconfig's (pandamart.ini).
-pub(crate) const HOME_PRICES: [(u32, crate::shopconfig::K); 16] = [
+pub(crate) const HOME_PRICES: [(u32, crate::shopconfig::K); 18] = [
     (0x3bbf_01dd, crate::shopconfig::K::HOME_LEONIDA_KEYS_TRAILER),
     (0x16aa_abe0, crate::shopconfig::K::HOME_PORT_GELLHORN_MOTEL_ROOM),
     (0x85e7_36e9, crate::shopconfig::K::HOME_PORT_GELLHORN_MOTEL_SUITE),
@@ -1927,15 +1968,18 @@ pub(crate) const HOME_PRICES: [(u32, crate::shopconfig::K); 16] = [
     (crate::shopentry::SKY_LOFT, crate::shopconfig::K::HOME_SKY_LOFT),
     (crate::shopentry::STAR_POINT, crate::shopconfig::K::HOME_STAR_POINT),
     (crate::shopentry::CUBA_UPSTAIRS, crate::shopconfig::K::HOME_CUBA_UPSTAIRS),
+    (crate::shopentry::STARFISH_MANSION, crate::shopconfig::K::HOME_STARFISH_MANSION),
+    (crate::shopentry::TALLALOKO_BUNGALOW, crate::shopconfig::K::HOME_TALLALOKO_BUNGALOW),
     (crate::shopisland::KEY, crate::shopconfig::K::PRIVATE_ISLAND),
     (0xcb30_8c9e, crate::shopconfig::K::HOME_KEY_LENTO_BEACH_HOUSE),
     (0x5c9c_70e7, crate::shopconfig::K::HOME_VICE_SEVEN_CONDO),
     (0x01c6_75fb, crate::shopconfig::K::HOME_PEGASSI_PENTHOUSE),
 ];
 
-/// All 21 garages and the airfield. Defaults preserve the native cash
+/// The 21 inventory garages, the Motor Gallery and the airfield. Defaults preserve the native cash
 /// cost when present and PandaMart's existing price otherwise.
-pub(crate) const GARAGE_PRICES: [(u32, crate::shopconfig::K); 22] = [
+pub(crate) const GARAGE_PRICES: [(u32, crate::shopconfig::K); 23] = [
+    (crate::shoprooms::gallery::KEY, crate::shopconfig::K::GARAGE_GALLERY),
     (hangar::AIRFIELD, crate::shopconfig::K::GARAGE_AIRFIELD),
     (0x03a8_c82a, crate::shopconfig::K::GARAGE_DEL_RIO_BOULEVARD),
     (0x3bb3_ec12, crate::shopconfig::K::GARAGE_11),
@@ -1978,7 +2022,14 @@ pub(crate) fn unsold_price(key: u32) -> Option<u32> {
 
 /// A vehicle or property whose price is being taken (shopmoney) before it
 /// is had: its key, the price, money ticket and save generation.
-static PREPAY: std::sync::Mutex<Option<(u32, u32, u64, u64)>> = std::sync::Mutex::new(None);
+struct Payment {
+    key: u32,
+    price: u32,
+    ticket: u64,
+    save: u64,
+    bid: Option<crate::shopconcierge::Bid>,
+}
+static PREPAY: std::sync::Mutex<Option<Payment>> = std::sync::Mutex::new(None);
 /// The purchase under way whose price was taken: (key, price). It is had by
 /// the game's free way; refused, the price is given back (`give_back`).
 static PAID: std::sync::Mutex<Option<(u32, u32)>> = std::sync::Mutex::new(None);
@@ -2050,6 +2101,12 @@ pub(crate) unsafe fn price_of(image: usize, key: u32) -> Option<u32> {
 /// # Safety
 /// As `call`.
 unsafe fn prepay_start(image: usize, key: u32) -> bool {
+    // SAFETY: by contract.
+    unsafe { prepay_at(image, key, None) }
+}
+
+/// As prepay_start. Only a verified private sale can change the quote.
+unsafe fn prepay_at(image: usize, key: u32, bid: Option<crate::shopconcierge::Bid>) -> bool {
     let name = menu::catalog().iter().find(|e| e.key == key).map_or_else(|| format!("{key:#x}"), menu::shown);
     // SAFETY: by contract, throughout.
     unsafe {
@@ -2065,9 +2122,14 @@ unsafe fn prepay_start(image: usize, key: u32) -> bool {
             menu::status_args("You already own {0}.", &[&name]);
             return true;
         }
-        let Some(price) = price_of(image, key) else {
+        let Some(list_price) = price_of(image, key) else {
             tracing::info!("shop pay: {name} ({key:#x}): no price in the cost table; as before");
             return false;
+        };
+        let price = match bid {
+            Some(b) if b.valid_for(key, list_price) => b.price,
+            Some(_) => return false,
+            None => list_price,
         };
         // What would refuse the item after the payment is looked at first
         // (a large price may not fit back into accounts with limits).
@@ -2082,7 +2144,7 @@ unsafe fn prepay_start(image: usize, key: u32) -> bool {
         match crate::shopmoney::start(image, inventory, crate::shopmoney::Ask::Charge(price), "a shop purchase") {
             Ok(ticket) => {
                 tracing::info!("shop pay: {name} ({key:#x}): taking the game's price {} first", crate::shopmoney::money(i64::from(price)));
-                *PREPAY.lock().unwrap_or_else(|e| e.into_inner()) = Some((key, price, ticket, save));
+                *PREPAY.lock().unwrap_or_else(|e| e.into_inner()) = Some(Payment { key, price, ticket, save, bid });
                 menu::status_args("Paying {0} for {1}.", &[&larp_i18n::money(i64::from(price)), &name]);
             }
             Err(why) => {
@@ -2128,7 +2190,7 @@ unsafe fn finish_hangar(image: usize, key: u32, price: u32, save: u64) {
 /// As `call`.
 unsafe fn prepay_tick(image: usize) -> bool {
     let mut pre = PREPAY.lock().unwrap_or_else(|e| e.into_inner());
-    let Some((key, price, ticket, save)) = *pre else { return false };
+    let Some(Payment { key, price, ticket, save, bid }) = *pre else { return false };
     let Some(o) = crate::shopmoney::take(ticket) else { return true };
     // Make ownership visible before releasing the payment slot. A second
     // press cannot start another charge between receipt and activation.
@@ -2142,6 +2204,10 @@ unsafe fn prepay_tick(image: usize) -> bool {
     *pre = None;
     drop(pre);
     let name = menu::catalog().iter().find(|e| e.key == key).map_or_else(|| format!("{key:#x}"), menu::shown);
+    if bid.is_some() && (save != crate::modsave::generation() || !crate::modsave::ready()) {
+        tracing::warn!("private sale: save changed during checkout, discarding the old ticket");
+        return false;
+    }
     if !o.charged() {
         tracing::warn!("shop pay: {name}: the price was not taken: {} (cash moved {})", o.why(), o.delta());
         let why = o.why();
@@ -2177,7 +2243,8 @@ unsafe fn prepay_tick(image: usize) -> bool {
             }
         } else {
             match buy_start(image, key) {
-                Ok(b) => {
+                Ok(mut b) => {
+                    b.bid = bid;
                     *BUY.lock().unwrap_or_else(|e| e.into_inner()) = Some(b);
                     menu::status_args("Paid. Buying {0}.", &[&name]);
                 }
@@ -2262,7 +2329,8 @@ fn dearest_vehicle() -> u32 {
     let image = IMAGE.load(Ordering::Relaxed);
     let mut priced: Vec<(u32, u32, String)> = menu::catalog()
         .iter()
-        .filter(|e| e.key != med::KEY && e.key != crate::shoprooms::dealer::KEY && !crate::shoprooms::rides::is_ours(e.key) && !crate::shopentry::is_deed(e.key) && !uses_hangar(e.key) && !HOUSES.contains(&e.key) && !HOMES.contains(&e.key) && !crate::business::is_business(e.key) && !crate::shopempire::is_ours(e.key))
+        .filter(|e| e.key != waypoint::DESIGN_OFFICE)
+        .filter(|e| e.key != med::KEY && e.key != crate::shoprooms::dealer::KEY && !crate::shoprooms::rides::is_ours(e.key) && !crate::shopconcierge::is_ours(e.key) && !crate::shopentry::is_deed(e.key) && !uses_hangar(e.key) && !HOUSES.contains(&e.key) && !HOMES.contains(&e.key) && !crate::business::is_business(e.key) && !crate::shopempire::is_ours(e.key))
         // SAFETY: on the hook's script thread; the database is loaded (the
         // player is in the world when a test buys).
         .filter_map(|e| unsafe { price_of(image, e.key) }.map(|p| (e.key, p, menu::shown(e))))
@@ -2356,8 +2424,8 @@ fn buy_from_environment() {
 
 /// The native the phone's vehicle app calls with each row's model key
 /// (phone-mod\FINDINGS.md), and the phone task's question.
-const PHONE_LIST: Addr = Addr(0x4a8_6960);
-pub(crate) const PHONE_PEEK_AT: Addr = Addr(0x44c_cba0);
+const PHONE_LIST: Addr = vise::VEHICLE::_GET_VEHICLE_MAKE_TEXT_FROM_MODEL;
+pub(crate) const PHONE_PEEK_AT: Addr = vise::UIEVENTS::EVENTS_UI_PEEK_MESSAGE;
 const PHONE_CHANNEL: u32 = 0xc44a_10d7;
 /// The phone UI's message to its script that the home screen's cursor moved
 /// (run 237: then the slot and the app's id).
@@ -2606,7 +2674,7 @@ fn phone_watch(now: u64) {
 /// sit in (phone-mod\FINDINGS.md: the property tree).
 const PROPERTIES_CITY: [u32; 4] = [0x8000_0000, 0, 0x40d8_afd4, 0xcf45_7eaa];
 pub(crate) const SLOT_PROPERTY: u32 = 0xe99f_1e83;
-const ITEM_INFO: Addr = Addr(0x3e8_cf10);
+const ITEM_INFO: Addr = vise::ITEMDATABASE::ITEMDATABASE_FILLOUT_ITEM_INFO;
 /// 0 not begun, 1 listed, 2 add sent, 3 its end logged.
 static PROPS: AtomicU64 = AtomicU64::new(0);
 static PROPS_FIRST: AtomicU64 = AtomicU64::new(0);
@@ -2615,8 +2683,8 @@ static PROP_KEY: AtomicU64 = AtomicU64::new(0);
 static PROP_COST: AtomicU64 = AtomicU64::new(0);
 static PROP_PAYER: AtomicU64 = AtomicU64::new(0);
 static PROP_TRY: AtomicU64 = AtomicU64::new(0);
-const COSTS_COUNT: Addr = Addr(0x3e8_d040);
-const COST: Addr = Addr(0x3e8_cfd0);
+const COSTS_COUNT: Addr = vise::ITEMDATABASE::_ITEMDATABASE_GET_ACQUIRE_COSTS_COUNT;
+const COST: Addr = vise::ITEMDATABASE::_ITEMDATABASE_GET_ACQUIRE_COST_BY_INDEX;
 
 /// `LARP_SHOP_PROPS=1`: 90 s after the player has an inventory, every item
 /// of the database that fits the property slot is logged, owned or not.
@@ -2649,7 +2717,7 @@ fn property_probe(now: u64) {
         match PROPS.load(Ordering::Relaxed) {
             0 if now > first + 90_000 => {
                 PROPS.store(1, Ordering::Relaxed);
-                let base = *((image + Addr(0xabb_9aa8)) as *const usize);
+                let base = *((image + internal::ITEM_DB) as *const usize);
                 if base == 0 {
                     tracing::warn!("shop props: no item database");
                     return;
@@ -2795,7 +2863,7 @@ pub(crate) const HOUSES: [u32; 30] = [
 pub(crate) const HOMES: [u32; 11] = [
     0xd6b5_e984, 0xa59c_c17f, 0xe1c8_3441, 0x5cb1_c6eb, 0x5c49_5342, 0xbaaa_e931, 0x0190_d798, 0xeb56_e815, 0x93e5_91d7, 0x0078_45b8, 0xdf58_5731,
 ];
-const SECOND_COLLECTION: u32 = 0xf773_fc77;
+pub(crate) const SECOND_COLLECTION: u32 = 0xf773_fc77;
 
 /// The second property collection of this save, if it has one.
 ///
@@ -2970,7 +3038,7 @@ const BLOCKED_KINDS: [u32; 25] = [
     0xd5bc_cff6, 0xd6be_54a6, 0xd89e_f472, 0xdc6c_13b5, 0xe896_bb24,
 ];
 /// The title's check of an add request's kind (returns whether allowed).
-const KIND_CHECK: Addr = Addr(0x3ea_4b70);
+const KIND_CHECK: Addr = internal::KIND_CHECK;
 
 /// `LARP_SHOP_KINDS=<model>`: a test. 100 s after the player has an
 /// inventory the kind check is made to allow every kind (in memory), and
@@ -3043,10 +3111,10 @@ fn kinds_probe(now: u64) {
     }
 }
 
-const FITS_SLOT_COUNT: Addr = Addr(0x3e8_d520);
-const FITS_SLOT_INFO: Addr = Addr(0x3e8_d580);
-const HAS_SLOT_COUNT: Addr = Addr(0x3e8_d5e0);
-const HAS_SLOT_INFO: Addr = Addr(0x3e8_d640);
+const FITS_SLOT_COUNT: Addr = vise::ITEMDATABASE::_ITEMDATABASE_GET_FITS_SLOT_COUNT;
+const FITS_SLOT_INFO: Addr = vise::ITEMDATABASE::_ITEMDATABASE_GET_FITS_SLOT_INFO;
+const HAS_SLOT_COUNT: Addr = vise::ITEMDATABASE::_ITEMDATABASE_GET_HAS_SLOT_COUNT;
+const HAS_SLOT_INFO: Addr = vise::ITEMDATABASE::_ITEMDATABASE_GET_HAS_SLOT_INFO;
 
 /// `LARP_SHOP_CATS=1`: once, 100 s in: the category of some vehicle items
 /// and of the places vehicles are kept, with the slots each category fits
@@ -3097,7 +3165,7 @@ fn cats_probe(now: u64) {
                     })
                     .collect()
             };
-            let base = *((image + Addr(0xabb_9aa8)) as *const usize);
+            let base = *((image + internal::ITEM_DB) as *const usize);
             let table = *((base + 0x18) as *const usize);
             let count = usize::from(*((base + 0x20) as *const u16));
             if let Some(entry) = (0..count).map(|i| table + i * 0x40).find(|e| *(*e as *const u32) == key) {
@@ -3121,7 +3189,7 @@ pub(crate) const HOUSE_DONOR: u32 = 0x01c6_75fb;
 unsafe fn record(image: usize, key: u32) -> Option<usize> {
     // SAFETY: by contract; the table's layout is phone-mod\FINDINGS.md's.
     unsafe {
-        let base = *((image + Addr(0xabb_9aa8)) as *const usize);
+        let base = *((image + internal::ITEM_DB) as *const usize);
         if base == 0 {
             return None;
         }
@@ -3179,7 +3247,7 @@ pub(crate) unsafe fn lend_costs(image: usize) -> bool {
     }
     // SAFETY: by contract.
     unsafe {
-        let base = *((image + Addr(0xabb_9aa8)) as *const usize);
+        let base = *((image + internal::ITEM_DB) as *const usize);
         if base == 0 {
             return false;
         }
@@ -3195,8 +3263,11 @@ pub(crate) unsafe fn lend_costs(image: usize) -> bool {
         let mut all = old.to_vec();
         let mut added = 0;
         for e in menu::catalog() {
+            if e.key == waypoint::DESIGN_OFFICE {
+                continue;
+            }
             // The mod's businesses and empire rows are no items of the title.
-            if e.key != med::KEY && e.key != crate::shoprooms::dealer::KEY && !crate::shoprooms::rides::is_ours(e.key) && !crate::shoppets::is_ours(e.key) && !crate::shopentry::is_deed(e.key) && e.key != hangar::AIRFIELD && find(e.key).is_none() && !crate::business::is_business(e.key) && !crate::shopempire::is_ours(e.key) {
+            if e.key != med::KEY && e.key != crate::shoprooms::dealer::KEY && !crate::shoprooms::rides::is_ours(e.key) && !crate::shopconcierge::is_ours(e.key) && !crate::shoppets::is_ours(e.key) && !crate::shopentry::is_deed(e.key) && e.key != hangar::AIRFIELD && find(e.key).is_none() && !crate::business::is_business(e.key) && !crate::shopempire::is_ours(e.key) {
                 let mut new = if HOUSES.contains(&e.key) { house } else { car };
                 new[..4].copy_from_slice(&e.key.to_le_bytes());
                 all.push(new);
@@ -3240,8 +3311,10 @@ pub(crate) unsafe fn lend_costs(image: usize) -> bool {
 }
 
 /// IS_THIS_MODEL_A_BOAT and the two beside it that say yes for a
-/// helicopter and (taken to be) a plane.
-const KIND_QUESTIONS: [Addr; 3] = [Addr(0x4a8_97e0), Addr(0x4a8_98a0), Addr(0x4a8_9900)];
+/// helicopter and (taken to be) a plane. VISE calls the third id
+/// _IS_THIS_MODEL_A_JETSKI: which of the two it asks has not been tested
+/// here, and nothing was changed for the name.
+const KIND_QUESTIONS: [Addr; 3] = [vise::VEHICLE::IS_THIS_MODEL_A_BOAT, vise::VEHICLE::IS_THIS_MODEL_A_HELI, vise::VEHICLE::_IS_THIS_MODEL_A_JETSKI];
 static KIND_ORIGINALS: [AtomicUsize; 3] = [AtomicUsize::new(0), AtomicUsize::new(0), AtomicUsize::new(0)];
 const KIND_HOOKS: [extern "win64" fn(*mut Context); 3] = [kind_0, kind_1, kind_2];
 
@@ -3376,7 +3449,7 @@ fn places() -> ([u32; 4], [u32; 4]) {
 /// FUN_142ec3ca0(key, mask*, result): whether item `key` has the unlock
 /// bits in `mask`; the add processor asks it with mask 8 and drops the
 /// request on "no" (which houses and vehicles pass depends on the save).
-const UNLOCK_GATE: Addr = Addr(0x2ec_3ca0);
+const UNLOCK_GATE: Addr = internal::UNLOCK_GATE;
 static UNLOCK_GATE_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 /// When the shop last built an add request (ms since start, +1), 0 never.
 static ADD_SENT: AtomicU64 = AtomicU64::new(0);
@@ -3403,7 +3476,7 @@ extern "win64" fn unlock_gate(key: u32, mask: *const u8, result: usize) -> u8 {
 
 /// FUN_140b9bb40(op, result, allow_full): whether the destination slot of
 /// one inventory operation has room; refusal code 0x18f226cb.
-const ROOM_CHECK: Addr = Addr(0xb9_bb40);
+const ROOM_CHECK: Addr = internal::ROOM_CHECK;
 static ROOM_CHECK_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 /// The item whose add may over-fill its slot (no slot had room), 0 none.
 static OVERFILL: AtomicU32 = AtomicU32::new(0);
@@ -3478,7 +3551,7 @@ fn unlock_probe(now: u64) {
             let ask = |rva: Addr| call(image + rva, &[u64::from(key), 0])[0] & 0xff;
             tracing::info!(
                 "shop unlock {pass}: house {key:08x} owned {} table {} bit8 {} unlocked {} visible {} new {} lootable {}",
-                u8::from(owned.contains(&key)), ask(Addr(0x44c_b8d0)), ask(Addr(0x44c_b810)), ask(Addr(0x44c_b870)), ask(Addr(0x44c_b930)), ask(Addr(0x44c_b7b0)), ask(Addr(0x44c_b750))
+                u8::from(owned.contains(&key)), ask(vise::UNLOCK::_UNLOCK_IS_VALID), ask(vise::UNLOCK::UNLOCK_IS_UNLOCK_FLAG_SET), ask(vise::UNLOCK::UNLOCK_IS_UNLOCKED), ask(vise::UNLOCK::UNLOCK_IS_VISIBLE), ask(vise::UNLOCK::_UNLOCK_IS_NEW), ask(vise::UNLOCK::_UNLOCK_IS_LOOTABLE)
             );
         }
     }
@@ -3489,6 +3562,15 @@ mod purchase_tests {
     use super::*;
 
     #[test]
+    fn unavailable_hull_is_blocked_before_payment_and_garage_add() {
+        for (i, row) in include_str!("vehicles.tsv").lines().enumerate() {
+            let (s, _) = row.split_once('\t').unwrap();
+            let spec = u32::from_str_radix(&s[2..], 16).unwrap();
+            assert_eq!(garage_eligible(spec).is_ok(), i != 117 && !uses_hangar(spec));
+        }
+    }
+
+    #[test]
     fn each_garage_has_its_own_price_and_preserves_its_default() {
         use crate::shopconfig::{TABLE, parse};
         // Every one of the original 30 properties belongs to one price list.
@@ -3497,7 +3579,7 @@ mod purchase_tests {
             assert_eq!(entries.count(), 1, "property {key:08x}");
         }
         for (key, setting) in GARAGE_PRICES {
-            assert!(key == hangar::AIRFIELD || HOUSES.contains(&key));
+            assert!(matches!(key, hangar::AIRFIELD | crate::shoprooms::gallery::KEY) || HOUSES.contains(&key));
             assert_eq!(GARAGE_PRICES.iter().filter(|p| p.1 == setting).count(), 1);
             assert_eq!(TABLE[setting as usize].section, "garages");
         }

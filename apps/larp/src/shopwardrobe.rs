@@ -2,6 +2,7 @@
 //! No extra save data. The deed and fixture already belong to the current save,
 //! and the game owns both the clothing and its equipped state.
 
+use crate::modaddr::vise;
 use super::{Addr, INVENTORY_ID_FROM_PED, IS_PED_ON_FOOT, NOTICE, PROMPT_AT, Source, call};
 use crate::shop::{Item, children};
 use crate::shopentry::BELVILLE;
@@ -9,12 +10,12 @@ use crate::shopprompt;
 use larp_hle::settings::shop as controls;
 use std::sync::{LazyLock, Mutex};
 
-const CHARACTER: Addr = Addr(0x450_0a90);
-const GET_ITEM: Addr = Addr(0x3e8_a4b0);
-const ITEM_INFO: Addr = Addr(0x3e8_cf10);
-const EQUIP: Addr = Addr(0x3e8_9dc0);
+const CHARACTER: Addr = vise::PLAYER::_GET_PLAYER_CHARACTER_HASH;
+const GET_ITEM: Addr = vise::INVENTORY::INVENTORY_GET_INVENTORY_ITEM;
+const ITEM_INFO: Addr = vise::ITEMDATABASE::ITEMDATABASE_FILLOUT_ITEM_INFO;
+const EQUIP: Addr = vise::INVENTORY::_INVENTORY_EQUIP_ITEM_WITH_GUID;
 const WEARABLE: u32 = 0xc228_6f01; // named clothing in item survey 180
-const DEFAULT_SLOT: Addr = Addr(0x3e8_d4c0);
+const DEFAULT_SLOT: Addr = vise::ITEMDATABASE::_ITEMDATABASE_GET_DEFAULT_ITEM_SLOT;
 const CLOSET: u32 = 0x350b_cc77;
 const JASON_BODY: u32 = 0x28b9_713f;
 const LUCIA_BODY: u32 = 0xf318_83a7;
@@ -276,7 +277,7 @@ unsafe fn wear(image: usize, menu: &Menu) -> Result<(), &'static str> {
             None => return Err("Clothing unavailable."),
             Some(false) => {}
         }
-        // 0x7ad89f2f8cbcee1d takes (inventory, GUID*, on, reason=0).
+        // INVENTORY::_INVENTORY_EQUIP_ITEM_WITH_GUID takes (inventory, GUID*, on, reason=0).
         // The native returns a signed 32-bit status, not a worn flag.
         // Check +0x28 of the same GUID on subsequent inventory ticks.
         #[repr(align(16))]
@@ -663,7 +664,8 @@ mod tests {
     #[test]
     fn new_wardrobes_only_offer_the_prompt_at_the_front() {
         for home in [crate::shopentry::EAST_GRACE, crate::shopentry::SKY_LOFT,
-            crate::shopentry::STAR_POINT, crate::shopentry::CUBA_UPSTAIRS] {
+            crate::shopentry::STAR_POINT, crate::shopentry::CUBA_UPSTAIRS,
+            crate::shopentry::STARFISH_MANSION, crate::shopentry::TALLALOKO_BUNGALOW] {
             let (at, heading) = crate::shoprooms::wardrobe_at(home).unwrap();
             let (s, c) = heading.to_radians().sin_cos();
             assert!(wardrobe(Some(home), [at[0] + s, at[1] - c, at[2] + 1.0]).is_some());

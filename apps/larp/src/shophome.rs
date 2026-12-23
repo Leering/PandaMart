@@ -24,7 +24,7 @@
 //! within 1.6 m (flat) of the object, only in the home the player came into
 //! through its door (shopentry::inside_home).
 
-use crate::modaddr::Addr;
+use crate::modaddr::{Addr, vise};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Instant;
@@ -85,6 +85,15 @@ const SPOTS: &[(u32, Kind, [f32; 3], &str)] = &[
     // Little Cuba's native double mattress is in shophome_beds.txt.
     (crate::shopentry::CUBA_UPSTAIRS, Kind::Fridge, [-1143.35, 203.28, 5.41], ""),
     (crate::shopentry::CUBA_UPSTAIRS, Kind::Shower, [-1142.79, 211.59, 5.41], ""),
+    // The houses' own kitchen appliances, measured in MansionScout.
+    (crate::shopentry::STARFISH_MANSION, Kind::Fridge, [583.15, 359.20, 3.77], ""),
+    (crate::shopentry::TALLALOKO_BUNGALOW, Kind::Fridge, [-1945.19, 7045.69, 43.79], ""),
+    // The raised bed has no standalone mattress in the object pool. Take
+    // the midpoint of its bedside tables, one metre toward the foot.
+    (crate::shopentry::STARFISH_MANSION, Kind::Bed, [560.12, 390.50, 7.97], ""),
+    // Upstairs bath beside the shampoo shelf. All three native mattresses
+    // are picked up by the bed scan.
+    (crate::shopentry::TALLALOKO_BUNGALOW, Kind::Shower, [-1954.00, 7043.03, 46.59], ""),
     // Port Gellhorn Motel Suite: its bed and fridge.
     (0x85e7_36e9, Kind::Fridge, [-5369.23, 3476.99, 65.80], ""),
     // Key Lento Beach House: the king bed and the kitchen fridge.
@@ -117,44 +126,44 @@ const SPOTS: &[(u32, Kind, [f32; 3], &str)] = &[
 
 const NEAR: f32 = 1.6;
 
-const GET_ENTITY_COORDS: Addr = Addr(0x3c0_9d00);
+const GET_ENTITY_COORDS: Addr = vise::ENTITY::GET_ENTITY_COORDS;
 /// GET_ENTITY_HEADING (entity 2) -> f32 degrees; SET_ENTITY_COORDS (entity 2,
 /// place 2, 0, 0, 0, 0, 0), SET_ENTITY_HEADING, REQUEST_COLLISION_AT_COORD
 /// (place 2): to keep him where he stood after getting up.
-const GET_ENTITY_HEADING: Addr = Addr(0x3c0_9ed0);
-const SET_ENTITY_COORDS: Addr = Addr(0x3c1_3760);
-const SET_ENTITY_HEADING: Addr = Addr(0x3c1_3b80);
-const REQUEST_COLLISION_AT_COORD: Addr = Addr(0x446_9e80);
+const GET_ENTITY_HEADING: Addr = vise::ENTITY::GET_ENTITY_HEADING;
+const SET_ENTITY_COORDS: Addr = vise::ENTITY::SET_ENTITY_COORDS;
+const SET_ENTITY_HEADING: Addr = vise::ENTITY::SET_ENTITY_HEADING;
+const REQUEST_COLLISION_AT_COORD: Addr = vise::STREAMING::REQUEST_COLLISION_AT_COORD;
 /// ADD_TO_CLOCK_TIME (hours, minutes, seconds) [D: 0x143ccd6d0].
-const ADD_TO_CLOCK_TIME: Addr = Addr(0x3cc_d6d0);
-const CLOCK_HOURS: Addr = Addr(0x3cd_0e10);
-const CLOCK_MINUTES: Addr = Addr(0x3cd_0e60);
+const ADD_TO_CLOCK_TIME: Addr = vise::CLOCK::ADD_TO_CLOCK_TIME;
+const CLOCK_HOURS: Addr = vise::CLOCK::GET_CLOCK_HOURS;
+const CLOCK_MINUTES: Addr = vise::CLOCK::GET_CLOCK_MINUTES;
 /// SET_ENTITY_HEALTH (entity 2, health, source entity 2, bool, bool) [D: 0x143c13be0].
-const SET_ENTITY_HEALTH: Addr = Addr(0x3c1_3be0);
-const GET_ENTITY_HEALTH: Addr = Addr(0x3c0_9f50);
+const SET_ENTITY_HEALTH: Addr = vise::ENTITY::SET_ENTITY_HEALTH;
+const GET_ENTITY_HEALTH: Addr = vise::ENTITY::GET_ENTITY_HEALTH;
 /// GET_PED_MAX_HEALTH (ped 2).
-const GET_PED_MAX_HEALTH: Addr = Addr(0x4bc_d2c0);
+const GET_PED_MAX_HEALTH: Addr = vise::PED::GET_PED_MAX_HEALTH;
 /// CLEAR_PED_BLOOD_DAMAGE, CLEAR_PED_ENV_DIRT, CLEAR_PED_WETNESS (ped 2).
-const CLEAR_BLOOD: Addr = Addr(0x4bc_7ca0);
-const CLEAR_DIRT: Addr = Addr(0x4bc_7e70);
-const CLEAR_WETNESS: Addr = Addr(0x4bc_8650);
+const CLEAR_BLOOD: Addr = vise::PED::CLEAR_PED_BLOOD_DAMAGE;
+const CLEAR_DIRT: Addr = vise::PED::CLEAR_PED_ENV_DIRT;
+const CLEAR_WETNESS: Addr = vise::PED::CLEAR_PED_WETNESS;
 /// _GET_PED_STAMINA, _GET_PED_MAX_STAMINA (ped 2) -> float; _RESTORE_PED_STAMINA
 /// (ped 2, float); SET_PED_SWEAT (ped 2, float).
-const GET_STAMINA: Addr = Addr(0x4bc_d8d0);
-const GET_MAX_STAMINA: Addr = Addr(0x4bc_d340);
-const RESTORE_STAMINA: Addr = Addr(0x4bd_54c0);
-const SET_PED_SWEAT: Addr = Addr(0x4bd_a790);
+const GET_STAMINA: Addr = vise::PED::_GET_PED_STAMINA;
+const GET_MAX_STAMINA: Addr = vise::PED::_GET_PED_MAX_STAMINA;
+const RESTORE_STAMINA: Addr = vise::PED::_RESTORE_PED_STAMINA;
+const SET_PED_SWEAT: Addr = vise::PED::SET_PED_SWEAT;
 
 /// IS_PED_ON_FOOT (ped 2); GET_ENTITY_FORWARD_VECTOR (entity 2) -> vector;
 /// GET_PLAYER_WANTED_LEVEL (ped 2); IS_PED_IN_COMBAT (ped 2, target 2);
 /// GET_PLAYER_INTERACTION_TARGET_ENTITY (player, out*, 0, 1) [D: 0x1420f4c30];
 /// INVENTORY_ID_FROM_PED (ped 2).
-const IS_PED_ON_FOOT: Addr = Addr(0x4bd_1280);
-const FORWARD_VECTOR: Addr = Addr(0x3c0_9e60);
-const GET_PLAYER_WANTED_LEVEL: Addr = Addr(0x3e8_85a0);
-const IS_PED_IN_COMBAT: Addr = Addr(0x3cd_46a0);
-const INTERACTION_TARGET: Addr = Addr(0x450_1370);
-const INVENTORY_ID_FROM_PED: Addr = Addr(0x3e8_a2d0);
+const IS_PED_ON_FOOT: Addr = vise::PED::IS_PED_ON_FOOT;
+const FORWARD_VECTOR: Addr = vise::ENTITY::GET_ENTITY_FORWARD_VECTOR;
+const GET_PLAYER_WANTED_LEVEL: Addr = vise::PLAYER::GET_PLAYER_WANTED_LEVEL;
+const IS_PED_IN_COMBAT: Addr = vise::PED::IS_PED_IN_COMBAT;
+const INTERACTION_TARGET: Addr = vise::PLAYER::GET_PLAYER_INTERACTION_TARGET_ENTITY;
+const INVENTORY_ID_FROM_PED: Addr = vise::INVENTORY::_INVENTORY_GET_INVENTORY_ID_FROM_PED;
 
 static OFF: AtomicBool = AtomicBool::new(false);
 static NEXT_MS: AtomicU64 = AtomicU64::new(0);
@@ -199,16 +208,16 @@ const RECLINE_REACH: f32 = 1.15;
 const LYING_ONLY: [u64; 1] = [0x7cdb_9c7c_53dc_d64d];
 /// (ped 2, type, place 2, heading rad, ms, sit, teleport, 0, -1.0, false):
 /// vise's table.
-const SCENARIO_AT: Addr = Addr(0x44c_8540);
-const USING_SCENARIO: Addr = Addr(0x445_fc30);
-const NORMAL_EXIT: Addr = Addr(0x446_24f0);
-const CLEAR_TASKS: Addr = Addr(0x44b_d630);
+const SCENARIO_AT: Addr = vise::TASK::TASK_START_SCENARIO_AT_POSITION;
+const USING_SCENARIO: Addr = vise::PED::IS_PED_USING_ANY_SCENARIO;
+const NORMAL_EXIT: Addr = vise::PED::SET_PED_SHOULD_PLAY_NORMAL_SCENARIO_EXIT;
+const CLEAR_TASKS: Addr = vise::TASK::CLEAR_PED_TASKS;
 /// CAMERA::_INITIATE_SCREEN_FADE_OUT (request hash, ms, 0, 0, 0, false, 0, 0)
 /// and _REVOKE_SCREEN_FADE_OUT (request hash, fade-in ms, 0): keyed by this
 /// script thread (vise's cam-hud-streaming notes); IS_SCREEN_FADED_OUT.
-const FADE_OUT: Addr = Addr(0x3cd_38f0);
-const FADE_REVOKE: Addr = Addr(0x3cd_6350);
-const IS_FADED_OUT: Addr = Addr(0x3cd_4910);
+const FADE_OUT: Addr = vise::CAMERA::_INITIATE_SCREEN_FADE_OUT;
+const FADE_REVOKE: Addr = vise::CAMERA::_REVOKE_SCREEN_FADE_OUT;
+const IS_FADED_OUT: Addr = vise::CAMERA::IS_SCREEN_FADED_OUT;
 const FADE_KEY: u32 = crate::shop::joaat(b"larp_home_sleep");
 /// The sleep's fade, done on the rooms' maker thread (the request is keyed by
 /// the calling script thread: asked on one thread and given back on another,
@@ -451,8 +460,8 @@ unsafe fn step(image: usize, handler: usize, now: u64) {
         });
         // A fridge, shower or workout line yields to the game's own prompt there.
         let spot = spot.filter(|_| !game_prompt(image, now));
-        let bed_at = SCAN.lock().unwrap_or_else(|e| e.into_inner()).1.map_or(pos, |b| b.1);
-        let bed = bed_near(image, [me[0], me[1]], pos, now, home.is_some()).map(|(d, owned)| (d, Kind::Bed, owned, bed_at));
+        let bed = bed_near(image, [me[0], me[1]], pos, now, home.is_some())
+            .map(|(d, owned, at)| (d, Kind::Bed, owned, at));
         let nearest = match (spot, bed) {
             (Some(a), Some(b)) => Some(if a.0 <= b.0 { a } else { b }),
             (a, b) => a.or(b),
@@ -813,6 +822,12 @@ fn bed_offer(in_home: bool, marked: bool) -> Option<bool> {
     (in_home || !marked).then_some(in_home)
 }
 
+fn bed_height_reachable(player: f32, bed: f32) -> bool {
+    // Bed origins are usually at floor level, while the standing player's
+    // origin is about a metre higher. The bungalow loft is above the porch.
+    (-2.0..=1.0).contains(&(bed - player))
+}
+
 /// A bed within reach of the player on foot, roughly in front of him, when
 /// he may sleep (not wanted, not in a fight, the game offering nothing of
 /// its own there): its flat distance and whether it is his (in a home he
@@ -821,7 +836,7 @@ fn bed_offer(in_home: bool, marked: bool) -> Option<bool> {
 ///
 /// # Safety
 /// As `call`.
-unsafe fn bed_near(image: usize, me: [u64; 2], pos: [f32; 3], now: u64, in_home: bool) -> Option<(f32, bool)> {
+unsafe fn bed_near(image: usize, me: [u64; 2], pos: [f32; 3], now: u64, in_home: bool) -> Option<(f32, bool, [f32; 3])> {
     // SAFETY: by contract, throughout.
     unsafe {
         let mut scan = SCAN.lock().unwrap_or_else(|e| e.into_inner());
@@ -831,7 +846,7 @@ unsafe fn bed_near(image: usize, me: [u64; 2], pos: [f32; 3], now: u64, in_home:
             } else {
                 let (beds, marks) = &*BEDS;
                 let near = crate::shoprooms::objects_near(image, pos, 3.4, beds);
-                let best = near.into_iter().min_by(|a, b| {
+                let best = near.into_iter().filter(|(_, at)| bed_height_reachable(pos[2], at[2])).min_by(|a, b| {
                     let d = |p: [f32; 3]| (p[0] - pos[0]).powi(2) + (p[1] - pos[1]).powi(2);
                     d(a.1).total_cmp(&d(b.1))
                 });
@@ -857,7 +872,7 @@ unsafe fn bed_near(image: usize, me: [u64; 2], pos: [f32; 3], now: u64, in_home:
         if d > bed_reach(image, model) {
             return None;
         }
-        if (at[2] - pos[2]).abs() > 2.0 {
+        if !bed_height_reachable(pos[2], at[2]) {
             return None;
         }
         if call(image + GET_PLAYER_WANTED_LEVEL, &[me[0], me[1]])[0] as i32 > 0 || call(image + IS_PED_IN_COMBAT, &[me[0], me[1], 0, 0])[0] & 0xff != 0 {
@@ -873,7 +888,7 @@ unsafe fn bed_near(image: usize, me: [u64; 2], pos: [f32; 3], now: u64, in_home:
         if game_prompt(image, now) {
             return None;
         }
-        Some((d, owned))
+        Some((d, owned, at))
     }
 }
 
@@ -1076,6 +1091,14 @@ unsafe fn act(image: usize, me: [u64; 2], kind: Kind) -> String {
 #[cfg(test)]
 mod alarm_tests {
     use super::{clock_text, minutes_to};
+
+    #[test]
+    fn loft_bed_does_not_take_the_bungalow_entrance_prompt() {
+        assert!(!super::bed_height_reachable(44.78, 46.59));
+        assert!(!super::bed_height_reachable(44.82, 46.59));
+        assert!(super::bed_height_reachable(47.64, 46.59));
+        assert!(super::bed_height_reachable(44.82, 43.79));
+    }
 
     #[test]
     fn a_story_bed_keeps_its_native_prompt_outside_owned_homes() {

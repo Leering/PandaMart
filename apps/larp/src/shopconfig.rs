@@ -67,9 +67,9 @@ pub(crate) const SECTIONS: &[(&str, &str)] = &[
         "fixtures",
         "Things for your homes and garages (Customize). A home's fixture price goes by the home's class:\n\
          budget = Leonida Keys Trailer, Port Gellhorn Motel Room, Motel Suite, Gellhorn Motor Lodge, Little Cuba Upstairs\n\
-         mid = Key Lento House, Bayside Apartment, Watson Bay House, RASPUTIN's vacation home, East Grace House, Vice Seven Condo\n\
+         mid = Key Lento House, Bayside Apartment, Watson Bay House, RASPUTIN's vacation home, East Grace House, Vice Seven Condo, Lake Tallaloko Bungalow\n\
          upper = Key Lento Beach House, Star Point House\n\
-         luxury = Pegassi Penthouse, Vice Seven Sky Loft.\n\
+         luxury = Pegassi Penthouse, Vice Seven Sky Loft, Starfish Island Mansion.\n\
          0 makes it free.",
     ),
     ("staff", "House staff. The fee is taken once; there is no wage. 0 makes it free."),
@@ -100,8 +100,18 @@ tunables! {
     HOME_MOTOR_LODGE: "homes" "motor_lodge" 35_000 [0, MONEY] 0 "dollars" "Gellhorn Motor Lodge.";
     HOME_STAR_POINT: "homes" "star_point_house" 1_650_000 [0, MONEY] 0 "dollars" "Star Point House.";
     HOME_CUBA_UPSTAIRS: "homes" "little_cuba_upstairs" 65_000 [0, MONEY] 0 "dollars" "Little Cuba Upstairs.";
+    HOME_STARFISH_MANSION: "homes" "starfish_island_mansion" 3_250_000 [0, MONEY] 0 "dollars" "Starfish Island Mansion.";
+    HOME_TALLALOKO_BUNGALOW: "homes" "lake_tallaloko_bungalow" 325_000 [0, MONEY] 0 "dollars" "Lake Tallaloko Bungalow.";
     PRIVATE_ISLAND: "homes" "private_island" 8_500_000 [0, MONEY] 0 "dollars" "Panda Key Private Island.";
     ISLAND_MANSION: "homes" "island_mansion" 3_500_000 [0, MONEY] 0 "dollars" "Panda Key mansion.";
+    MANSION_FLOOR: "homes" "mansion_second_floor" 250_000 [1, MONEY] 0 "dollars" "Second floor at the design office. Each further floor costs 50% more.";
+    HOUSE_METRE: "homes" "drawn_home_square_metre" 2_500 [0, 100_000] 0 "dollars" "Your own drawing on a building plot, for each square metre of all floors and the garage.";
+    HOUSE_MARBLE: "homes" "drawn_home_light_marble" 10 [0, 1000] 0 "percent" "Extra on the square metre when the whole house is Light marble.";
+    HOUSE_SMALL_SET: "homes" "drawn_home_small_furniture" 10 [0, 1000] 0 "percent" "Extra on the square metre of a room with little furniture.";
+    HOUSE_FULL_SET: "homes" "drawn_home_full_furniture" 20 [0, 1000] 0 "percent" "Extra on the square metre of a room with all its furniture.";
+    HOUSE_FLOORS: "homes" "drawn_home_whole_floors" 1 [0, 1] 0 "1 or 0" "Your own drawing on a building plot. 1 builds each floor in one piece. 0 builds it of single parts, and a large home needs too many of them. If the game closes twice in a row while your home loads, hold Y at its plot to build it.";
+    PLOT_WATSON: "homes" "plot_watson_bay" 850_000 [0, MONEY] 0 "dollars" "Watson Bay, a building plot. Part of the price of the home on it.";
+    PLOT_WESTKEY: "homes" "plot_west_key" 1_700_000 [0, MONEY] 0 "dollars" "West Key, a building plot. Part of the price of the home on it.";
     ISLAND_HELIPAD: "homes" "island_helipad" 350_000 [0, MONEY] 0 "dollars" "Panda Key helipad.";
     ISLAND_DOCK: "homes" "island_dock" 250_000 [0, MONEY] 0 "dollars" "Panda Key private dock.";
     ISLAND_SECURITY: "homes" "island_security" 450_000 [0, MONEY] 0 "dollars" "Panda Key private security.";
@@ -116,6 +126,7 @@ tunables! {
     GARAGE_SCUTTLEBUTT_DRIVE: "garages" "scuttlebutt_drive_garage" 30_000 [0, MONEY] 0 "dollars" "Scuttlebutt Drive Garage.";
     GARAGE_SOUTHSIDE_STORAGE: "garages" "southside_storage" 8_000 [0, MONEY] 0 "dollars" "Southside Storage.";
     GARAGE_THOMPSON_COURT: "garages" "thompson_court_garage" 42_500 [0, MONEY] 0 "dollars" "Thompson Court Garage.";
+    GARAGE_GALLERY: "garages" "motor_gallery" 2_500_000 [0, MONEY] 0 "dollars" "The Motor Gallery.";
     GARAGE_AIRFIELD: "garages" "northern_airfield" 1_500_000 [0, MONEY] 0 "dollars" "Northern Airfield and its aircraft hangar.";
     GARAGE_SHORE_COURT: "garages" "shore_court_garage" 45_000 [0, MONEY] 0 "dollars" "Shore Court Garage.";
     GARAGE_CALEDONIA_BOULEVARD: "garages" "caledonia_boulevard_garage" 25_000 [0, MONEY] 0 "dollars" "Caledonia Boulevard Garage.";
@@ -193,9 +204,9 @@ tunables! {
     GARAGE_TOOLS: "fixtures" "garage_tool_cabinet" 1_200 [0, MONEY] 0 "dollars" "Tool cabinet, in a garage.";
     GARAGE_BENCH: "fixtures" "garage_bench_vice" 900 [0, MONEY] 0 "dollars" "Bench vice and grinder, in a garage.";
 
-    HOUSEKEEPER_MID: "staff" "housekeeper_mid" 20_000 [0, MONEY] 0 "dollars" "Housekeeper in Key Lento House, Bayside Apartment, Watson Bay House, RASPUTIN's vacation home, East Grace House, Vice Seven Condo or Little Cuba Upstairs.";
+    HOUSEKEEPER_MID: "staff" "housekeeper_mid" 20_000 [0, MONEY] 0 "dollars" "Housekeeper in Key Lento House, Bayside Apartment, Watson Bay House, RASPUTIN's vacation home, East Grace House, Vice Seven Condo, Lake Tallaloko Bungalow or Little Cuba Upstairs.";
     HOUSEKEEPER_UPPER: "staff" "housekeeper_upper" 30_000 [0, MONEY] 0 "dollars" "Housekeeper in Key Lento Beach House or Star Point House.";
-    HOUSEKEEPER_LUXURY: "staff" "housekeeper_luxury" 40_000 [0, MONEY] 0 "dollars" "Housekeeper in Pegassi Penthouse or Vice Seven Sky Loft.";
+    HOUSEKEEPER_LUXURY: "staff" "housekeeper_luxury" 40_000 [0, MONEY] 0 "dollars" "Housekeeper in Pegassi Penthouse, Vice Seven Sky Loft or Starfish Island Mansion.";
     BUTLER: "staff" "butler" 50_000 [0, MONEY] 0 "dollars" "Butler in Pegassi Penthouse.";
     COOK: "staff" "cook" 30_000 [0, MONEY] 0 "dollars" "Cook in Vice Seven Condo.";
     ROOM_SERVICE: "staff" "room_service" 5_000 [0, MONEY] 0 "dollars" "Room service in Port Gellhorn Motel Room, Motel Suite or Gellhorn Motor Lodge.";
@@ -1227,6 +1238,11 @@ pub(crate) fn parse(text: &str) -> Read {
             faults.push(format!("line {n}: '{}' is not a number; using {}", quoted(body), shown(t, t.default)));
             continue;
         };
+        // A switch has no nearest number.
+        if [t.min, t.max] == [0.0, 1.0] && ![0.0, 1.0].contains(&v) {
+            faults.push(format!("line {n}: '{}' is neither 0 nor 1; using {}", quoted(body), shown(t, t.default)));
+            continue;
+        }
         if t.decimals == 0 && v.fract() != 0.0 {
             faults.push(format!("line {n}: '{}' is not a whole number; using {}", quoted(body), shown(t, t.default)));
             continue;
@@ -1476,6 +1492,16 @@ mod tests {
     }
 
     #[test]
+    fn mansion_and_bungalow_prices_are_independent_of_panda_key() {
+        let prices = [K::HOME_STARFISH_MANSION, K::HOME_TALLALOKO_BUNGALOW, K::ISLAND_MANSION];
+        let old = parse("[homes]\nisland_mansion = 42\n");
+        assert_eq!(prices.map(|k| old.values[k as usize]), [3_250_000., 325_000., 42.]);
+        let custom = parse("[homes]\nstarfish_island_mansion = 99\nlake_tallaloko_bungalow = 0\n");
+        assert!(custom.faults.is_empty());
+        assert_eq!(prices.map(|k| custom.values[k as usize]), [99., 0., 3_500_000.]);
+    }
+
+    #[test]
     fn island_security_and_gym_prices_are_independent_in_old_and_new_files() {
         let prices = [K::ISLAND_DOCK, K::ISLAND_SECURITY, K::ISLAND_GYM];
         let old = parse("[homes]\nisland_dock = 123\n");
@@ -1586,6 +1612,30 @@ mod tests {
         assert_eq!(r.values[K::ROAD_ROUND as usize], 1.0);
         assert!(r.faults[0].starts_with("line 1: 'vice_seven_condo = -5' is below 0"), "{}", r.faults[0]);
         assert!(r.faults[1].contains("above 23"), "{}", r.faults[1]);
+    }
+
+    /// The floors of a drawn house are whole unless the player says 0.
+    #[test]
+    fn only_a_zero_turns_the_whole_floors_off() {
+        let read = |text: &str| {
+            let r = parse(text);
+            (r.values[K::HOUSE_FLOORS as usize], r.faults.len())
+        };
+        assert_eq!(read(""), (1.0, 0));
+        for (value, on, faults) in [
+            ("0", 0.0, 0), ("0.0", 0.0, 0), ("0   # my note", 0.0, 0), ("1", 1.0, 0),
+            ("", 1.0, 1), ("off", 1.0, 1), ("no", 1.0, 1), ("false", 1.0, 1),
+            ("-1", 1.0, 1), ("0.5", 1.0, 1), ("2", 1.0, 1), ("99999999999", 1.0, 1),
+        ] {
+            assert_eq!(read(&format!("drawn_home_whole_floors = {value}\n")), (on, faults), "{value:?}");
+        }
+        // In the file of an older version the line is missing.
+        let old: String = default_file().lines().filter(|l| !l.contains("whole_floors")).map(|l| format!("{l}\n")).collect();
+        assert_eq!(read(&old), (1.0, 0));
+        assert_eq!(read(&default_file()), (1.0, 0));
+        // The shop never reads a file in a test.
+        assert_eq!(int(K::HOUSE_FLOORS), 1);
+        assert!(parse("drawn_home_whole_floors = -1").faults[0].contains("is neither 0 nor 1; using 1"));
     }
 
     #[test]

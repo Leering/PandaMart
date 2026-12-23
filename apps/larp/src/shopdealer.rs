@@ -1,5 +1,6 @@
 //! A private counter at the parked Stockade. The phone orders a visit only.
 //! UI, ownership reads and payment all run on the same maker script.
+use crate::modaddr::vise;
 use super::{TASK_PIN, TASK_UNPIN, call, dealer_truck as truck, read, token_of, with_program};
 use crate::{
     modaddr::Addr,
@@ -91,15 +92,15 @@ pub(crate) fn catalog() -> impl Iterator<Item = Product> {
         )
 }
 
-const CHARACTER: Addr = Addr(0x450_0a90);
-const GIVE: Addr = Addr(0x4a8_7f20);
-const MAX: Addr = Addr(0x4a8_42e0);
-const AMMO: Addr = Addr(0x4a8_4f50);
-const AMMO_TYPE: Addr = Addr(0x4a8_4fb0);
-const HAS: Addr = Addr(0x4a8_81d0);
-const CARRY: Addr = Addr(0x4a8_92b0);
-const VALID: Addr = Addr(0x4a8_ba90);
-const SET_AMMO: Addr = Addr(0x4a9_0910);
+const CHARACTER: Addr = vise::PLAYER::_GET_PLAYER_CHARACTER_HASH;
+const GIVE: Addr = vise::WEAPON::_GIVE_WEAPON_TO_PED_WITH_OPTIONS;
+const MAX: Addr = vise::WEAPON::GET_MAX_AMMO;
+const AMMO: Addr = vise::WEAPON::GET_PED_AMMO_BY_TYPE;
+const AMMO_TYPE: Addr = vise::WEAPON::GET_PED_AMMO_TYPE_FROM_WEAPON;
+const HAS: Addr = vise::WEAPON::HAS_PED_GOT_WEAPON;
+const CARRY: Addr = vise::WEAPON::IS_PED_CARRYING_WEAPON;
+const VALID: Addr = vise::WEAPON::IS_WEAPON_VALID;
+const SET_AMMO: Addr = vise::WEAPON::SET_PED_AMMO_BY_TYPE;
 // VI_GIVE_ITEM_TO_PED_ASYNC uses its own closed task type. Resolve the
 // Native module's local token by hash, as the game's item scripts do.
 const GIVE_ITEM_TASK: u64 = 0x8dd8_5191_8fcd_cca4;

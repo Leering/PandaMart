@@ -2,7 +2,7 @@
 //! the surveyed ceiling while the player walks and the ship turns.
 use super::super::stretch::Walk;
 use super::{PLATE_TOP, call, car, deck, f, place, walkway};
-use crate::modaddr::Addr;
+use crate::modaddr::{Addr, vise};
 
 // Ship coordinates from instances.tsv, bottom of deck 3 to the lift lobby.
 // Sample representative fixtures only. The stair flight uses up to
@@ -237,7 +237,7 @@ pub(in crate::shoprooms) unsafe fn draw(
     image: usize, boat: [f32; 3], heading: f32, walk: Walk,
     comparison: &mut Option<(&'static str, bool)>,
 ) {
-    const DRAW_LIGHT_WITH_RANGE: Addr = Addr(0x3c0_7a90);
+    const DRAW_LIGHT_WITH_RANGE: Addr = vise::GRAPHICS::DRAW_LIGHT_WITH_RANGE;
     let light = image + DRAW_LIGHT_WITH_RANGE;
     if light == 0 {
         return;

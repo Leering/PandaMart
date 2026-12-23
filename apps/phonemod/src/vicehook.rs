@@ -89,6 +89,7 @@ struct Api {
     call: Call,
 }
 
+const PLAYER_PED_ID: u64 = crate::modaddr::vise::PLAYER::PLAYER_PED_ID.id();
 static API: OnceLock<Api> = OnceLock::new();
 static FIRST_UPDATE: AtomicBool = AtomicBool::new(false);
 
@@ -106,7 +107,7 @@ fn player() -> [u64; 2] {
     // SAFETY: requested on the host script fiber. PLAYER_PED_ID returns
     // a two-cell handle. Copy it before any subsequent host request.
     unsafe {
-        (api.init)(0x6471_f11f_f69d_8a77);
+        (api.init)(PLAYER_PED_ID);
         let result = (api.call)();
         if result.is_null() { [0; 2] } else { [*result, *result.add(1)] }
     }
@@ -213,7 +214,7 @@ pub(super) fn install(base: usize) -> bool {
     true
 }
 
-const FIX: &str = "Close the game. In VODKA's Mods tab, disable only this copy of ViceHook.dll. Restart the game.\n\nIf you use VISE, keep its ViceHook compatibility bridge enabled.";
+const FIX: &str = "Close the game. Turn off only this copy of ViceHook.dll in your launcher, or move it out of the mods folder. Start the game.\n\nIf you use VISE, keep its ViceHook compatibility bridge enabled.";
 
 pub(super) fn warn_if_loaded() {
     static WARNED: Once = Once::new();

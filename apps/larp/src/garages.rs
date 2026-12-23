@@ -4,16 +4,16 @@
 //! written. Offsets are for the one build the hooks table knows
 //! (fault-sites notes: phone-mod\FINDINGS.md).
 
-use crate::modaddr::Addr;
+use crate::modaddr::{Addr, internal};
 use std::time::Duration;
 
 /// The garage list: a pointer, then a u16 count and a u16 capacity.
-const LIST_AT: Addr = Addr(0xa9e_90e8);
-const COUNT_AT: Addr = Addr(0xa9e_90f0);
+const LIST_AT: Addr = internal::GARAGE_LIST;
+const COUNT_AT: Addr = internal::GARAGE_COUNT;
 /// The number of safehouses (i32).
-const SAFEHOUSES_AT: Addr = Addr(0xa9e_9104);
+const SAFEHOUSES_AT: Addr = internal::GARAGE_SAFEHOUSES;
 /// Two stored vehicles of [`SLOT`] bytes per safehouse.
-const STORED_AT: Addr = Addr(0xa9e_9110);
+const STORED_AT: Addr = internal::GARAGE_STORED;
 const GARAGE: usize = 0x60;
 const SLOT: usize = 0xe0;
 /// Safehouses logged at most.
@@ -122,7 +122,7 @@ fn snapshot(image: usize) -> String {
 
 /// The item database's object (a pointer in the image) and its three
 /// sorted tables: (pointer at, count at, bytes an entry).
-const DATABASE_AT: Addr = Addr(0xabb_9aa8);
+const DATABASE_AT: Addr = internal::ITEM_DB;
 const TABLES: [(usize, usize, usize); 3] = [(0x18, 0x20, 0x40), (0x30, 0x38, 0x28), (0x48, 0x50, 0x28)];
 
 /// Writes the item database's three tables, once it is there, to the file

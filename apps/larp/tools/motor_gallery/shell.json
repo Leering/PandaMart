@@ -1,0 +1,21 @@
+{
+  "name": "pm_motor_gallery_03",
+  "slab_half_size_m": [18.81, 12.555],
+  "base_z_m": -4.05,
+  "floor_z_m": [0.0, 3.90, 7.80],
+  "clear_height_m": 3.60,
+  "roof_z_m": 11.70,
+  "long_pane_y_m": 12.37,
+  "long_pane_thickness_m": 0.04,
+  "end_wall_x_m": 17.89,
+  "end_wall_thickness_m": 0.06,
+  "east_pane_half_width_m": 5.96,
+  "finishes": {
+    "glass":    {"rgba": [0.37, 0.61, 0.67, 0.16], "metallic": 0.00, "roughness": 0.08, "tile_m": 4},
+    "graphite": {"rgba": [0.06, 0.07, 0.08, 1.00], "metallic": 0.66, "roughness": 0.32, "tile_m": 2},
+    "bronze":   {"rgba": [0.79, 0.46, 0.19, 1.00], "metallic": 0.87, "roughness": 0.27, "tile_m": 1},
+    "walnut":   {"rgba": [0.19, 0.09, 0.05, 1.00], "metallic": 0.00, "roughness": 0.47, "tile_m": 2},
+    "basalt":   {"rgba": [0.05, 0.05, 0.06, 1.00], "metallic": 0.08, "roughness": 0.19, "tile_m": 3},
+    "soffit":   {"rgba": [0.14, 0.14, 0.15, 1.00], "metallic": 0.12, "roughness": 0.62, "tile_m": 2}
+  }
+}

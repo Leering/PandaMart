@@ -542,6 +542,7 @@ name = "phonemod-loader"
 version = "0.1.0"
 dependencies = [
  "iced-x86",
+ "tracing",
  "windows-sys",
 ]
 

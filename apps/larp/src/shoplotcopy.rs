@@ -44,57 +44,57 @@
 //! (save copies only).
 
 use super::{call, hexes, items_on, poll, read, settle, start_vehicle, u32_at, u64_at, unplace, DELETE_VEHICLE, DIRT_GET, DIRT_SET, DOES_EXIST, GET_COORDS, HAS_MODEL_LOADED, ITEM_IN_SLOT, MISSION_ENTITY, MODEL_RELEASE, MOD_COMPONENT, PAINT_SLOTS, PLATE_TYPE, REQUEST_MODEL, TINT, VEHICLE_OF_HANDLE};
-use crate::modaddr::Addr;
+use crate::modaddr::{Addr, internal, vise};
 use std::fmt::Write as _;
 use std::sync::Mutex;
 
-const REMOVE_MOD_ITEM: Addr = Addr(0x4a8_cf40);
-const ADD_MOD_ITEM: Addr = Addr(0x4a7_e390);
-const MOD_SLOTS: Addr = Addr(0x4a8_45c0);
-const ITEMS_IN_SLOT: Addr = Addr(0x4a8_4490);
-const MUD_GET: Addr = Addr(0x4a8_49e0);
-const MUD_SET: Addr = Addr(0x4a9_06d0);
-const IDIRT_GET: Addr = Addr(0x4a8_3710);
-const IDIRT_SET: Addr = Addr(0x4a9_0070);
-const EXTRA_ON: Addr = Addr(0x4a8_a040);
-const IS_CONVERTIBLE: Addr = Addr(0x4a8_9c00);
-const ROOF_STATE: Addr = Addr(0x4a8_2590);
-const STORE_STATE: Addr = Addr(0x4a7_e690);
+const REMOVE_MOD_ITEM: Addr = vise::VEHICLE::_REMOVE_MOD_ITEM_FROM_VEHICLE;
+const ADD_MOD_ITEM: Addr = vise::VEHICLE::_ADD_MOD_ITEM_TO_VEHICLE;
+const MOD_SLOTS: Addr = vise::VEHICLE::_GET_MOD_SLOTS_FOR_VEHICLE;
+const ITEMS_IN_SLOT: Addr = vise::VEHICLE::_GET_MOD_ITEMS_IN_SLOT_ON_VEHICLE;
+const MUD_GET: Addr = vise::VEHICLE::_GET_MUD_LEVEL;
+const MUD_SET: Addr = vise::VEHICLE::_SET_MUD_LEVEL_FOR_VEHICLE;
+const IDIRT_GET: Addr = vise::VEHICLE::_GET_INTERIOR_DIRT_LEVEL;
+const IDIRT_SET: Addr = vise::VEHICLE::_SET_INTERIOR_DIRT_LEVEL;
+const EXTRA_ON: Addr = vise::VEHICLE::IS_VEHICLE_EXTRA_TURNED_ON;
+const IS_CONVERTIBLE: Addr = vise::VEHICLE::IS_VEHICLE_A_CONVERTIBLE;
+const ROOF_STATE: Addr = vise::VEHICLE::GET_CONVERTIBLE_ROOF_STATE;
+const STORE_STATE: Addr = vise::VEHICLE::_ADD_VEHICLE_TO_STORED_STATES;
 /// _GET_LIGHTS_STATE (vehicle 2, group) -> bool; _SET_LIGHTS_STATE (vehicle 2,
 /// group, on, mode, p4); GET_VEHICLE_BODY_HEALTH (vehicle 2) -> f32;
 /// SET_VEHICLE_BODY_HEALTH (vehicle 2, f32); IS_VEHICLE_TYRE_BURST (vehicle 2,
 /// tyre, bool) -> bool; SET_VEHICLE_TYRE_BURST (vehicle 2, tyre, on rim, f32).
-const LIGHTS_GET: Addr = Addr(0x4a8_3f70);
-const LIGHTS_SET: Addr = Addr(0x4a9_0310);
-pub(super) const BODY_GET: Addr = Addr(0x4a8_6150);
-const BODY_SET: Addr = Addr(0x4a9_1fd0);
-const TYRE_BURST_IS: Addr = Addr(0x4a8_aaf0);
-const TYRE_BURST: Addr = Addr(0x4a9_4c70);
+const LIGHTS_GET: Addr = vise::VEHICLE::_GET_LIGHTS_STATE;
+const LIGHTS_SET: Addr = vise::VEHICLE::_SET_LIGHTS_STATE;
+pub(super) const BODY_GET: Addr = vise::VEHICLE::GET_VEHICLE_BODY_HEALTH;
+const BODY_SET: Addr = vise::VEHICLE::SET_VEHICLE_BODY_HEALTH;
+const TYRE_BURST_IS: Addr = vise::VEHICLE::IS_VEHICLE_TYRE_BURST;
+const TYRE_BURST: Addr = vise::VEHICLE::SET_VEHICLE_TYRE_BURST;
 /// SMASH_VEHICLE_WINDOW (vehicle 2, index); SET_VEHICLE_DOOR_BROKEN (vehicle
 /// 2, door, delete).
-const SMASH_WINDOW: Addr = Addr(0x4a9_5660);
-const DOOR_BROKEN: Addr = Addr(0x4a9_2bc0);
+const SMASH_WINDOW: Addr = vise::VEHICLE::SMASH_VEHICLE_WINDOW;
+const DOOR_BROKEN: Addr = vise::VEHICLE::SET_VEHICLE_DOOR_BROKEN;
 /// _GET_VEHICLE_CHILD_MOD_ITEMS / _GET_MOD_ITEM_LINKED_ITEMS (item u32, out
 /// slot) -> bool: managed arrays of item hashes.
-const CHILD_ITEMS: Addr = Addr(0x4a8_6220);
-const LINKED_ITEMS: Addr = Addr(0x4a8_43d0);
+const CHILD_ITEMS: Addr = vise::VEHICLE::_GET_VEHICLE_CHILD_MOD_ITEMS;
+const LINKED_ITEMS: Addr = vise::VEHICLE::_GET_MOD_ITEM_LINKED_ITEMS;
 /// _SET_PETROL_LEVEL_FRACTION (vehicle 2, f32).
-const FUEL_SET: Addr = Addr(0x4a9_0d90);
-const VEHICLE_USING: Addr = Addr(0x4bf_5050);
-const IN_ANY_VEHICLE: Addr = Addr(0x4bf_5e90);
-const QUEUE_SAVE: Addr = Addr(0x3e8_eb30);
-const SAVE_STATUS: Addr = Addr(0x3e8_7d00);
+const FUEL_SET: Addr = vise::VEHICLE::_SET_PETROL_LEVEL_FRACTION;
+const VEHICLE_USING: Addr = vise::PED::GET_VEHICLE_PED_IS_USING;
+const IN_ANY_VEHICLE: Addr = vise::PED::IS_PED_IN_ANY_VEHICLE;
+const QUEUE_SAVE: Addr = vise::MISC::_PLM_QUEUE_SAVEGAME_OPERATION;
+const SAVE_STATUS: Addr = vise::MISC::_GET_STATUS_OF_SAVEGAME_OPERATION;
 /// The title's own functions (read the plate; write it as its plate reset
 /// does), its vehicle natives' lock, the stored states' list.
-const SHADER_COMPONENT: Addr = Addr(0x4ec_8c40);
-const PLATE_DATA: Addr = Addr(0x37_d880);
-const PLATE_GET: Addr = Addr(0x129_41f0);
-const PLATE_SET: Addr = Addr(0x38a_34c0);
-const PLATE_APPLY: Addr = Addr(0x3d3_b2b0);
-const LOCK: Addr = Addr(0x4b40);
-const UNLOCK: Addr = Addr(0x4d9_dab0);
-const VEHICLE_LOCK: Addr = Addr(0xaad_44e0);
-const STATES: Addr = Addr(0xa4b_9c28);
+const SHADER_COMPONENT: Addr = internal::SHADER_COMPONENT;
+const PLATE_DATA: Addr = internal::PLATE_DATA;
+const PLATE_GET: Addr = internal::PLATE_GET;
+const PLATE_SET: Addr = internal::PLATE_SET;
+const PLATE_APPLY: Addr = internal::PLATE_APPLY;
+const LOCK: Addr = internal::LOCK;
+const UNLOCK: Addr = internal::UNLOCK;
+const VEHICLE_LOCK: Addr = internal::COMMAND_LOCK;
+pub(super) const STATES: Addr = internal::STATES;
 /// Item order on the mod component: +0x304 count, +0x308 the item pointers.
 const MAX_ROUNDS: u32 = 8;
 
@@ -156,7 +156,7 @@ fn text8(b: &[u8; 8]) -> String {
 ///
 /// # Safety
 /// On a script thread; `v` a live vehicle.
-unsafe fn parts(image: usize, v: [u64; 2]) -> Option<(usize, usize, usize)> {
+pub(super) unsafe fn parts(image: usize, v: [u64; 2]) -> Option<(usize, usize, usize)> {
     // SAFETY: the title's own lookups (no writes), by contract.
     unsafe {
         let of_handle: extern "win64" fn(*const u64) -> usize = std::mem::transmute(image + VEHICLE_OF_HANDLE);
@@ -519,7 +519,7 @@ pub(super) fn plate_of(r: &Record) -> [u8; 8] {
 }
 
 /// _GET_VEHICLE_PETROL_CAPACITY_AND_LEVEL (vehicle 2, capacity*, level*).
-const PETROL: Addr = Addr(0x4a8_6fc0);
+const PETROL: Addr = vise::VEHICLE::_GET_VEHICLE_PETROL_CAPACITY_AND_LEVEL;
 
 /// The fuel fraction now (level over capacity; 0 when unknown), read without
 /// adding a stored state to the title's list.
@@ -1189,11 +1189,11 @@ pub(super) unsafe fn tick(image: usize, native: usize, me: [u64; 2], now: u64, w
 //   the newest item of that id that has no car tied (_SET_ITEM_FOR_ENTITY
 //   0x3e90980: inventory, entity 2, GUID*).
 
-const VEHICLE_EXTENSION: Addr = Addr(0x50d_a490);
-const SET_ITEM_FOR_ENTITY: Addr = Addr(0x3e9_0980);
-const INVENTORY_OF_PED: Addr = Addr(0x3e8_a2d0);
-const CLEAR_NOW: Addr = Addr(0x44b_d5c0);
-const SET_COORDS: Addr = Addr(0x3c1_3760);
+const VEHICLE_EXTENSION: Addr = internal::VEHICLE_EXTENSION;
+const SET_ITEM_FOR_ENTITY: Addr = vise::INVENTORY::_SET_ITEM_FOR_ENTITY;
+const INVENTORY_OF_PED: Addr = vise::INVENTORY::_INVENTORY_GET_INVENTORY_ID_FROM_PED;
+const CLEAR_NOW: Addr = vise::TASK::CLEAR_PED_TASKS_IMMEDIATELY;
+const SET_COORDS: Addr = vise::ENTITY::SET_ENTITY_COORDS;
 const REMOVED: u32 = 0x2580_f5bb;
 
 #[derive(Clone, Debug)]

@@ -38,6 +38,7 @@ fn layout(mut ground: impl FnMut(Point) -> Option<f32>) -> Option<Vec<Extra>> {
             heading: 0.,
             nosnap: false,
             tilt: 0.,
+            ..Extra::PLAIN
         });
     }
     // gymmotion pairs the separate weight with the bench's requested
@@ -49,6 +50,7 @@ fn layout(mut ground: impl FnMut(Point) -> Option<f32>) -> Option<Vec<Extra>> {
         heading: 0.,
         nosnap: true,
         tilt: 0.,
+        ..Extra::PLAIN
     });
     Some(pieces)
 }

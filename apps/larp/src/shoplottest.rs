@@ -38,6 +38,13 @@
 //!   back and compared; frames of the two side by side (`pl-look-pair`) and
 //!   of each from the same angle (`pl-look-a`, `pl-look-b`);
 //! - `peek:<r>`: the record of every vehicle within r m (a car a save owns).
+//! - `at:<n>:x,y,z,h`: car n (from 0) put there, on its wheels and free to
+//!   move, its engine on; from now on a line with its place on every tick,
+//!   4 a second at most. `go:<n>:<m/s>`: pushed along its heading, back with
+//!   a minus. `seat:<n>`: the player into its driver's seat. `blast:<n>`: it
+//!   explodes, with nobody to blame, and half a second later a line says what
+//!   the title makes of it: dead or not, and its health. For a car against the
+//!   walls of a house;
 //! While anything runs: a line every second (cars alive, moved, model
 //! loaded, the vehicle pool, the script entity table, the wanted level, the
 //! player's place).
@@ -64,7 +71,7 @@
 //! vehicle's mod component +0x508: refs\vise vehicle-paints-cosmetics [C].
 
 use super::{call, dims, mm3, place, read, script_pool, token_of, u32_at, u64_at, unplace, with_program, Rooms, RESERVE_FOR_GAME, TASK_PIN, TASK_UNPIN};
-use crate::modaddr::Addr;
+use crate::modaddr::{Addr, internal, vise};
 use std::sync::Mutex;
 
 /// The gate: a car's whole look kept and given back (shoplotcopy.rs).
@@ -77,52 +84,66 @@ mod tracker_audit;
 /// Owned car checks run independently of the lot and of the test switches.
 #[path = "shopdelivery.rs"]
 pub(super) mod delivery;
+#[path = "shopgallery_cars.rs"]
+pub(super) mod gallery_cars;
 
 /// The parking lot itself (shoplot.rs): built on the gate's record and the
 /// makers here; on whether or not a test runs.
 #[path = "shoplot.rs"]
 pub(crate) mod lot;
 
-const CREATE_VEHICLE: Addr = Addr(0x4a8_0260);
-const DELETE_VEHICLE: Addr = Addr(0x4a8_0530);
-const DOES_EXIST: Addr = Addr(0x3c0_7510);
-const GET_COORDS: Addr = Addr(0x3c0_9d00);
-const GET_HEADING: Addr = Addr(0x3c0_9ed0);
-const SET_COORDS_NO_OFFSET: Addr = Addr(0x3c1_36d0);
-const SET_COORDS: Addr = Addr(0x3c1_3760);
-const SET_HEADING: Addr = Addr(0x3c1_3b80);
-const SET_ROTATION: Addr = Addr(0x3c1_4d00);
-const FREEZE: Addr = Addr(0x3c0_8a00);
-const MISSION_ENTITY: Addr = Addr(0x3c1_2f00);
-const ON_GROUND: Addr = Addr(0x4a9_4020);
-const ENGINE_ON: Addr = Addr(0x4a9_3160);
-const REQUEST_MODEL: Addr = Addr(0x446_1060);
-const MODEL_RELEASE: Addr = Addr(0x446_0770);
-const HAS_MODEL_LOADED: Addr = Addr(0x446_95e0);
-const GET_WANTED: Addr = Addr(0x3e8_85a0);
-const INTERIOR_AT: Addr = Addr(0x3e8_5d40);
-const INTERIOR_OF: Addr = Addr(0x3e8_5e00);
-const GROUND_Z: Addr = Addr(0x3e8_5910);
-const CLOSEST_NODE_HEADING: Addr = Addr(0x445_dbe0);
-const PARKED_DENSITY: Addr = Addr(0x4a9_08c0);
-const CAM_CUT: Addr = Addr(0x3cd_0020);
-const REQUEST_COLLISION: Addr = Addr(0x446_9e80);
-const MOD_ITEMS: Addr = Addr(0x4a8_44f0);
-const KIT_ITEMS: Addr = Addr(0x4a8_4550);
-const ADD_MOD_ITEM: Addr = Addr(0x4a7_e390);
-const ITEM_IN_SLOT: Addr = Addr(0x4a8_2780);
-const ITEM_SLOT: Addr = Addr(0x4a8_6c40);
-const DIRT_GET: Addr = Addr(0x4a8_63a0);
-const DIRT_SET: Addr = Addr(0x4a9_2aa0);
-const PRESETS: Addr = Addr(0x4a8_5620);
-const APPLY_PRESET: Addr = Addr(0x4a7_e950);
-const TINT: Addr = Addr(0x4a8_7500);
-const PLATE_TYPE: Addr = Addr(0x4a8_7090);
+const CREATE_VEHICLE: Addr = vise::VEHICLE::_CREATE_VEHICLE_FROM_SETUP_ASYNC;
+const DELETE_VEHICLE: Addr = vise::VEHICLE::DELETE_VEHICLE;
+const DOES_EXIST: Addr = vise::ENTITY::DOES_ENTITY_EXIST;
+const GET_COORDS: Addr = vise::ENTITY::GET_ENTITY_COORDS;
+const GET_HEADING: Addr = vise::ENTITY::GET_ENTITY_HEADING;
+const SET_COORDS_NO_OFFSET: Addr = vise::ENTITY::SET_ENTITY_COORDS_NO_OFFSET;
+const SET_COORDS: Addr = vise::ENTITY::SET_ENTITY_COORDS;
+const SET_HEADING: Addr = vise::ENTITY::SET_ENTITY_HEADING;
+const SET_ROTATION: Addr = vise::ENTITY::SET_ENTITY_ROTATION;
+const FREEZE: Addr = vise::ENTITY::FREEZE_ENTITY_POSITION;
+const MISSION_ENTITY: Addr = vise::ENTITY::SET_ENTITY_AS_MISSION_ENTITY;
+const ON_GROUND: Addr = vise::VEHICLE::SET_VEHICLE_ON_GROUND_PROPERLY;
+const ENGINE_ON: Addr = vise::VEHICLE::SET_VEHICLE_ENGINE_ON;
+const REQUEST_MODEL: Addr = vise::STREAMING::REQUEST_MODEL;
+const MODEL_RELEASE: Addr = vise::STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED;
+const HAS_MODEL_LOADED: Addr = vise::STREAMING::HAS_MODEL_LOADED;
+const GET_WANTED: Addr = vise::PLAYER::GET_PLAYER_WANTED_LEVEL;
+const INTERIOR_AT: Addr = vise::INTERIOR::GET_INTERIOR_AT_COORDS;
+const INTERIOR_OF: Addr = vise::INTERIOR::GET_INTERIOR_FROM_ENTITY;
+const GROUND_Z: Addr = vise::MISC::GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD;
+const CLOSEST_NODE_HEADING: Addr = vise::PATH::GET_CLOSEST_VEHICLE_NODE_WITH_HEADING;
+const PARKED_DENSITY: Addr = vise::VEHICLE::SET_PARKED_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME;
+const CAM_CUT: Addr = vise::CAMERA::_CUT_GAMEPLAY_CAM_TO_RELATIVE_HEADING_AND_PITCH;
+const REQUEST_COLLISION: Addr = vise::STREAMING::REQUEST_COLLISION_AT_COORD;
+const MOD_ITEMS: Addr = vise::VEHICLE::_GET_MOD_ITEMS_ON_VEHICLE;
+const KIT_ITEMS: Addr = vise::VEHICLE::_GET_MOD_KIT_ITEMS;
+const ADD_MOD_ITEM: Addr = vise::VEHICLE::_ADD_MOD_ITEM_TO_VEHICLE;
+const ITEM_IN_SLOT: Addr = vise::VEHICLE::_GET_CURRENT_MOD_ITEM_IN_SLOT_ON_VEHICLE;
+const ITEM_SLOT: Addr = vise::VEHICLE::_GET_VEHICLE_MOD_ITEM_SLOT;
+const DIRT_GET: Addr = vise::VEHICLE::GET_VEHICLE_DIRT_LEVEL;
+const DIRT_SET: Addr = vise::VEHICLE::SET_VEHICLE_DIRT_LEVEL;
+const PRESETS: Addr = vise::VEHICLE::_GET_POSSIBLE_PRESETS_FOR_VEHICLE;
+const APPLY_PRESET: Addr = vise::VEHICLE::_APPLY_VEHICLE_PRESET_BY_HASH;
+const TINT: Addr = vise::VEHICLE::_GET_VEHICLE_WINDOW_TINT;
+const PLATE_TYPE: Addr = vise::VEHICLE::GET_VEHICLE_PLATE_TYPE;
+/// SET_VEHICLE_FORWARD_SPEED (vehicle 2, m/s, bool), as in shopstretch.rs.
+const FORWARD_SPEED: Addr = vise::VEHICLE::SET_VEHICLE_FORWARD_SPEED;
+/// SET_PED_INTO_VEHICLE (ped 2, vehicle 2, seat; -1 the driver's), as in shopair.rs.
+const INTO_VEHICLE: Addr = vise::PED::SET_PED_INTO_VEHICLE;
+/// EXPLODE_VEHICLE (vehicle 2, a cell the handler does not read, 1 to blame the
+/// vehicle's own people, else the one to blame 2; 0x4ab5e70).
+const EXPLODE_VEHICLE: Addr = vise::VEHICLE::EXPLODE_VEHICLE;
+const IS_DEAD: Addr = vise::ENTITY::IS_ENTITY_DEAD;
+const HEALTH: Addr = vise::ENTITY::GET_ENTITY_HEALTH;
+const BODY_HEALTH: Addr = vise::VEHICLE::GET_VEHICLE_BODY_HEALTH;
+/// From the explosion to the line about it, in ms.
+const AFTER_BLAST: u64 = 500;
 /// The title's own lookups (no side effects): a script handle to its
 /// CVehicle (FUN_140d35050), a vehicle's id (+0x9c) to its mod component
 /// (FUN_144e68150). Read only; for the plate's bytes.
-const VEHICLE_OF_HANDLE: Addr = Addr(0xd3_5050);
-const MOD_COMPONENT: Addr = Addr(0x4e6_8150);
+const VEHICLE_OF_HANDLE: Addr = internal::VEHICLE_OF_HANDLE;
+const MOD_COMPONENT: Addr = internal::MOD_COMPONENT;
 /// "System.Threading.Tasks.Task`1<RSGS.Core.Vehicle>".
 const VEHICLE_TASK: u64 = 0xb160_382e_3f59_ff92;
 const PAINT_SLOTS: [(u32, &str); 4] = [(0xfdb5_08cb, "PAINT1"), (0x9685_3611, "PAINT2"), (0x5a3d_8325, "PAINT3"), (0x32a8_7bf6, "PAINT4")];
@@ -161,6 +182,10 @@ struct Car {
     gone_at: Option<u64>,
     unloaded_seconds: u32,
     checked60: bool,
+    /// Free to move since a step `at`: when its place is logged next.
+    free: Option<u64>,
+    /// After a step `blast`: its number, and when to look at the car.
+    blast: Option<(usize, u64)>,
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -277,7 +302,7 @@ fn models() -> Vec<String> {
 
 /// The vehicle pool: live entries and capacity (title+0xabbe8c8's owner).
 fn vehicle_pool(image: usize) -> Option<(usize, usize)> {
-    let p = super::read_u64(image + super::VEHICLE_POOL_OWNER).and_then(|o| super::pool_from(super::VEHICLE_POOL_OWNER.0, o as usize))?;
+    let p = super::read_u64(image + super::VEHICLE_POOL_OWNER).and_then(|o| super::pool_from(super::VEHICLE_POOL_OWNER.key(), o as usize))?;
     Some((super::live(&p).len(), p.capacity))
 }
 
@@ -322,6 +347,20 @@ unsafe fn kit_items(image: usize, v: [u64; 2]) -> (bool, Vec<u32>) {
     // SAFETY: by contract; the native writes one pointer into the slot.
     let ok = unsafe { call(image + KIT_ITEMS, &[v[0], v[1], &mut slot as *mut u64 as u64]) }[0] & 0xff != 0;
     (ok, array_u32(slot))
+}
+
+/// `dead`, `alive` or `gone`, and the health of the whole car and of its body.
+///
+/// # Safety
+/// As `call`, on a script thread.
+unsafe fn car_state(image: usize, v: [u64; 2]) -> String {
+    // SAFETY: by contract; all four only read.
+    let ask = |a: Addr| unsafe { call(image + a, &v)[0] };
+    if ask(DOES_EXIST) & 0xff == 0 {
+        return "gone".to_owned();
+    }
+    let state = if ask(IS_DEAD) & 0xff != 0 { "dead" } else { "alive" };
+    format!("{state}, health {}, body {:.2}", ask(HEALTH) as i32, f32::from_bits(ask(BODY_HEALTH) as u32))
 }
 
 /// The plate's 8 bytes mirrored in the vehicle's mod component (+0x508 [C]).
@@ -588,9 +627,46 @@ pub(super) unsafe fn tick(image: usize, me: [u64; 2], s: &mut Rooms, now: u64, w
                         let size = d.map(|(lo, hi)| [hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]]);
                         let bay = g.bay(k);
                         tracing::info!("lot: bay {k} ({:.2} {:.2} {:.2}) heading {:.0}: {} {key:#018x}, in the image {have}, size {size:?}", bay[0], bay[1], bay[2], bay[3], list[k]);
-                        lot.cars.push(Car { name: list[k].clone(), key, bay, stage: Stage::Waiting, asked: 0, loaded: None, task: 0, holder: [0; 4], since: 0, made: 0, entity: [0; 2], placed: [0.0; 3], moved_max: 0.0, gone_at: None, unloaded_seconds: 0, checked60: false });
+                        lot.cars.push(Car { name: list[k].clone(), key, bay, stage: Stage::Waiting, asked: 0, loaded: None, task: 0, holder: [0; 4], since: 0, made: 0, entity: [0; 2], placed: [0.0; 3], moved_max: 0.0, gone_at: None, unloaded_seconds: 0, checked60: false, free: None, blast: None });
                     }
                     lot.all_made_logged = false;
+                }
+                [what @ ("at" | "go" | "seat" | "blast"), number, rest @ ..] => {
+                    let car = number.parse().ok().and_then(|n: usize| lot.cars.get_mut(n));
+                    let Some(c) = car.filter(|c| c.stage == Stage::Made && call(image + DOES_EXIST, &c.entity)[0] & 0xff != 0) else {
+                        tracing::warn!("lot: {step}: there is no such car");
+                        continue;
+                    };
+                    let e = c.entity;
+                    let given = rest.first().map(|v| nums(v)).unwrap_or_default();
+                    match (*what, given.as_slice()) {
+                        ("at", &[x, y, z, h]) => {
+                            let (at, grounded) = settle(image, e, [x, y, z, h]);
+                            call(image + FREEZE, &[e[0], e[1], 0]);
+                            call(image + ENGINE_ON, &[e[0], e[1], 1, 1, 0]);
+                            c.free = Some(now);
+                            tracing::info!("lot: {step}: at ({:.2} {:.2} {:.2}), on its wheels {grounded}, free", at[0], at[1], at[2]);
+                        }
+                        ("go", &[speed]) => {
+                            call(image + FORWARD_SPEED, &[e[0], e[1], f(speed), 0]);
+                            tracing::info!("lot: {step}: pushed");
+                        }
+                        ("seat", []) => {
+                            call(image + INTO_VEHICLE, &[me[0], me[1], e[0], e[1], u64::from(u32::MAX)]);
+                            tracing::info!("lot: {step}: the player put into the driver's seat");
+                        }
+                        ("blast", []) => {
+                            if [EXPLODE_VEHICLE, IS_DEAD].iter().any(|a| image + *a == 0) {
+                                tracing::warn!("lot: {step}: not done, the title's function was not found");
+                                continue;
+                            }
+                            let before = car_state(image, e);
+                            call(image + EXPLODE_VEHICLE, &[e[0], e[1], 0, 0, 0, 0]);
+                            c.blast = number.parse().ok().map(|n| (n, now + AFTER_BLAST));
+                            tracing::info!("lot: {step}: asked for, the car before: {before}");
+                        }
+                        _ => tracing::warn!("lot: step {step:?} not understood"),
+                    }
                 }
                 ["walk"] => {
                     let Some(v) = super::switch("LARP_LOT_WALK") else {
@@ -802,6 +878,29 @@ pub(super) unsafe fn tick(image: usize, me: [u64; 2], s: &mut Rooms, now: u64, w
                     _ => {}
                 }
             }
+        }
+
+        for c in &mut lot.cars {
+            let Some((n, _)) = c.blast.take_if(|b| now >= b.1) else {
+                continue;
+            };
+            tracing::info!("lot: blast:{n}: the car after {} ms: {}", AFTER_BLAST, car_state(image, c.entity));
+        }
+        // The place of every car that is free to move.
+        for (n, c) in lot.cars.iter_mut().enumerate() {
+            let e = c.entity;
+            if c.stage != Stage::Made || c.free.is_none_or(|t| now < t) {
+                continue;
+            }
+            c.free = Some(now + 250);
+            if call(image + DOES_EXIST, &[e[0], e[1]])[0] & 0xff == 0 {
+                tracing::warn!("lot car {n}: gone (world {world})");
+                c.free = None;
+                continue;
+            }
+            let at = unplace(&call(image + GET_COORDS, &[e[0], e[1], 1]));
+            let heading = f32::from_bits(call(image + GET_HEADING, &[e[0], e[1]])[0] as u32).to_degrees();
+            tracing::info!("lot car {n}: ({:.2} {:.2} {:.2}) heading {heading:.0} (world {world})", at[0], at[1], at[2]);
         }
 
         // A line a second.

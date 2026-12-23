@@ -40,6 +40,7 @@ const BIND_SECS: u64 = if cfg!(windows) { 600 } else { 0 };
 
 static LOADED: Mutex<(u64, Option<SaveSeen>)> = Mutex::new((0, None));
 static ON_WRITE: OnceLock<fn(&SaveSeen)> = OnceLock::new();
+static ON_LOAD: OnceLock<fn()> = OnceLock::new();
 static MOD_DIR: OnceLock<PathBuf> = OnceLock::new();
 
 /// How many loads there were, and the last one.
@@ -50,6 +51,17 @@ pub fn last_load() -> (u64, Option<SaveSeen>) {
 /// `f` is called after every committed save from now on. Once.
 pub fn on_write(f: fn(&SaveSeen)) {
     let _ = ON_WRITE.set(f);
+}
+
+/// `f` is called at every load from now on, before the title gets the data.
+/// Once.
+pub fn on_load(f: fn()) {
+    let _ = ON_LOAD.set(f);
+}
+
+/// The folder of the mod's own files, before any save was read.
+pub fn mod_folder() -> Option<PathBuf> {
+    MOD_DIR.get().cloned()
 }
 
 #[repr(C)]
@@ -159,8 +171,7 @@ pub fn install(title_base: usize, mod_dir: PathBuf) -> Result<(), String> {
             (SUBMIT_ASYNC, submit_async as *const () as usize),
             (SUBMIT_RESULT, submit_result as *const () as usize),
         ] {
-            let was = title::swap_slot(table.add(slot) as usize, to).ok_or("the game-save table is not writable")?;
-            ORIGINALS[slot].store(was, Ordering::Release);
+            title::wrap_slot(table.add(slot) as usize, to, &ORIGINALS[slot]).ok_or("the game-save table is not writable")?;
         }
     }
     tracing::info!("saves: the title's game-save calls are watched (object {object:p}); the mod's files go in {}", MOD_DIR.get().map(|d| d.display().to_string()).unwrap_or_default());
@@ -253,6 +264,9 @@ fn note_load(container: usize, size: usize) {
         (name, version)
     };
     tracing::info!("saves: {name} read whole ({size} bytes): a load");
+    if let Some(f) = ON_LOAD.get() {
+        f();
+    }
     let mut loaded = LOADED.lock().unwrap_or_else(|e| e.into_inner());
     loaded.0 += 1;
     loaded.1 = Some(seen(&name, version));

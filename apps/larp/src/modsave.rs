@@ -40,7 +40,7 @@
 //! When the state of a save is not read yet (the title saving before the
 //! world), nothing is written (the file of the last mod save stays).
 
-use crate::modaddr::Addr;
+use crate::modaddr::{Addr, vise};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -48,8 +48,12 @@ use std::time::Instant;
 
 use larp_hle::modules::xgamesave::{self, SaveSeen};
 
+#[path = "modarchitectdraft.rs"]
+mod draft;
+pub(crate) use draft::queue as queue_architect_draft;
+
 const VERSION: u32 = 3;
-const INVENTORY_ID_FROM_PED: Addr = Addr(0x3e8_a2d0);
+const INVENTORY_ID_FROM_PED: Addr = vise::INVENTORY::_INVENTORY_GET_INVENTORY_ID_FROM_PED;
 /// Earlier states kept for a commit: this old at most, this many at most.
 const KEEP_MS: u128 = 60_000;
 const KEEP: usize = 40;
@@ -70,12 +74,11 @@ struct Store {
     loads: u64,
     noticed: Option<Instant>,
     ped: [u64; 2],
-    /// The container whose state is in play, and its version when read.
-    container: Option<String>,
-    version: u64,
+    /// The active slot, including Save As, which need not be the last load.
+    current: Option<SaveSeen>,
 }
 
-static STORE: Mutex<Store> = Mutex::new(Store { loads: 0, noticed: None, ped: [0; 2], container: None, version: 0 });
+static STORE: Mutex<Store> = Mutex::new(Store { loads: 0, noticed: None, ped: [0; 2], current: None });
 static NEXT_MS: AtomicU64 = AtomicU64::new(0);
 
 /// A sampled state: when, the inventory's cash total, the owners' lines.
@@ -96,6 +99,12 @@ static SAMPLE_ENDED: AtomicU64 = AtomicU64::new(u64::MAX);
 /// save guard, BuckMe readback and paid-through dates still apply.
 pub(crate) fn woke_up() {
     SAMPLE_NEXT.store(0, Ordering::Relaxed);
+}
+
+/// The folder of the mod's own files. None before a save was read or written.
+pub(crate) fn folder() -> Option<PathBuf> {
+    let store = STORE.lock().unwrap_or_else(|e| e.into_inner());
+    store.current.as_ref().map(|s| s.mod_dir.clone())
 }
 
 /// Whether the state of the save in play has been read.
@@ -127,11 +136,14 @@ fn owners_lines() -> Vec<String> {
     lines.extend(crate::shopentry::save_deed());
     lines.extend(crate::shoprooms::fixture_save_lines());
     lines.extend(crate::shoplayout::save_lines());
+    lines.extend(crate::shoprooms::architect::save_lines());
+    lines.extend(crate::shoprooms::house::save_lines());
     lines.extend(crate::shoppets::save_lines());
     lines.extend(crate::shoprooms::yacht::save_lines());
     lines.extend(crate::shoprooms::cruise::save_lines());
     lines.extend(crate::shoprooms::guards::save_lines());
     lines.extend(crate::shop::med::save_line());
+    lines.extend(crate::shopconcierge::save_lines());
     lines.extend(crate::business::upgrades::save_lines());
     lines.extend(crate::shoprooms::fitness::save_lines());
     lines.extend(crate::shoprooms::lot::save_lines());
@@ -160,22 +172,39 @@ fn compose(seen: &SaveSeen, from: &str, lines: &[String], cash: Option<i64>, ear
     text
 }
 
+/// The title has already committed, even if the mod's own write fails.
+/// Advance the draft destination under WRITE and release STORE before I/O.
+fn write_for_commit(store: &Mutex<Store>, seen: &SaveSeen, write: impl FnOnce(&str) -> std::io::Result<()>) -> std::io::Result<()> {
+    let previous = store.lock().unwrap_or_else(|e| e.into_inner()).current.replace(seen.clone());
+    let from = previous.map_or_else(|| "-".to_owned(), |c| format!("{} version {}", c.name, c.version));
+    write(&from)
+}
+
 /// The title committed a save (its saving thread): the state is written
 /// beside it, if it is the state of the game in play.
 fn saved(seen: &SaveSeen) {
+    // A mod that refused to start writes nothing beside the title's save.
+    if crate::modaddr::is_off() {
+        return;
+    }
     // Story saves only (the title also commits its profile, `Player`).
     if !seen.name.starts_with("SARC") {
         return;
     }
     let _write = WRITE.lock().unwrap_or_else(|e| e.into_inner());
     if !READY.load(Ordering::Acquire) {
+        if generation() == 0 && crate::shopmoney::buckme::compat::record(seen) {
+            tracing::info!("mod state: checking startup save {} v{} after inventory settles", seen.name, seen.version);
+            return;
+        }
         tracing::info!("mod state: the title saved {} v{} before the state of the save in play was read; nothing written", seen.name, seen.version);
         return;
     }
-    let from = {
-        let s = STORE.lock().unwrap_or_else(|e| e.into_inner());
-        s.container.as_ref().map_or_else(|| "-".to_owned(), |c| format!("{c} version {}", s.version))
-    };
+    write_ready(seen);
+}
+
+/// Requires WRITE and fully restored owners. Never call saved recursively.
+fn write_ready(seen: &SaveSeen) {
     let mut lines = owners_lines();
     // The cash total the state now goes with (the newest sample, if it is
     // this state), and the earlier states of the last minute, newest first,
@@ -203,24 +232,25 @@ fn saved(seen: &SaveSeen) {
             if Some(p.cash) == cash || earlier.iter().any(|e| e.0 == p.cash) {
                 continue;
             }
-            earlier.push((p.cash, age, p.lines.clone()));
+            // Editing a free drawing never moved the money. An earlier
+            // cash match must not roll the drawing back with the purchase.
+            let mut snapshot = p.lines.clone();
+            draft::replace_plan(&mut snapshot, &lines);
+            earlier.push((p.cash, age, snapshot));
         }
         (cash, earlier)
     };
-    let text = compose(seen, &from, &lines, cash, &earlier);
     let path = file_of(seen);
     let tmp = path.with_extension("tmp");
-    let done = std::fs::create_dir_all(&seen.mod_dir)
-        .and_then(|()| std::fs::write(&tmp, text.as_bytes()))
-        .and_then(|()| crate::shoprooms::lot::saved(&seen.mod_dir, &seen.name))
-        .and_then(|()| std::fs::rename(&tmp, &path));
+    let done = write_for_commit(&STORE, seen, |from| {
+        let text = compose(seen, from, &lines, cash, &earlier);
+        std::fs::create_dir_all(&seen.mod_dir)
+            .and_then(|()| std::fs::write(&tmp, text.as_bytes()))
+            .and_then(|()| crate::shoprooms::lot::saved(&seen.mod_dir, &seen.name))
+            .and_then(|()| std::fs::rename(&tmp, &path))
+    });
     match done {
         Ok(()) => {
-            // The save in play is this container now (a save to another slot).
-            let mut s = STORE.lock().unwrap_or_else(|e| e.into_inner());
-            s.container = Some(seen.name.clone());
-            s.version = seen.version;
-            drop(s);
             WRITES.fetch_add(1, Ordering::AcqRel);
             tracing::info!(
                 "mod state: the title saved {} v{}; state written to {} ({} lines, cash {cash:?}, {} earlier states {:?}): {}",
@@ -232,6 +262,7 @@ fn saved(seen: &SaveSeen) {
                 earlier.iter().map(|e| (e.0, e.1)).collect::<Vec<_>>(),
                 lines.join("; ")
             );
+            crate::shoprooms::house::note_saved(&lines, &seen.name, seen.version);
         }
         Err(e) => {
             tracing::warn!("mod state: state for {} not written to {}: {e}", seen.name, path.display());
@@ -283,6 +314,31 @@ fn parse(text: &str) -> Parsed {
     p
 }
 
+/// The lines a load takes from the file of a save, for tests of the owners, and
+/// whether they were taken with just that much money. `now` is the state when
+/// the title had saved and `total` its money if a sample has it, `earlier` the
+/// samples before it with the newest first, `cash` the money in the title's save.
+#[cfg(test)]
+pub(crate) fn reread(now: &[String], total: Option<i64>, earlier: &[(i64, Vec<String>)], cash: i64) -> (Vec<String>, bool) {
+    let seen = SaveSeen { name: "SARC0015".into(), version: 7, mod_dir: PathBuf::new() };
+    let mut states: Vec<(i64, u128, Vec<String>)> = Vec::new();
+    for (c, lines) in earlier {
+        if states.len() < KEEP && Some(*c) != total && states.iter().all(|s| s.0 != *c) {
+            states.push((*c, 0, lines.clone()));
+        }
+    }
+    let p = parse(&compose(&seen, "-", now, total, &states));
+    (choose(&p, Some(cash)).0, p.has(cash))
+}
+
+impl Parsed {
+    /// Whether a state of the file was taken with this much money. `choose`
+    /// takes that one.
+    fn has(&self, cash: i64) -> bool {
+        self.cash == Some(cash) || self.earlier.iter().any(|e| e.0 == cash)
+    }
+}
+
 /// Which state of a file goes with a save whose inventory holds `cash`:
 /// the state now when its total matches (or is unknown and nothing else
 /// matches), else the newest earlier state with that total. Its lines and
@@ -307,6 +363,18 @@ struct Slot {
     lines: Vec<String>,
     lot: Option<String>,
     hangar: crate::shoprooms::hangar::Hangar,
+    newer_local_state: bool,
+    exact_current: bool,
+    /// The lines were taken with just the money of the save.
+    sampled: bool,
+}
+
+impl Slot {
+    fn restore_draft(&mut self, seen: &SaveSeen) -> bool {
+        // A regressed local counter can match an obsolete draft exactly.
+        // Preserve the embedded drawing and keep the side file untouched.
+        self.newer_local_state || draft::restore(seen, &mut self.lines)
+    }
 }
 
 fn read_optional(path: &Path) -> Result<Option<String>, String> {
@@ -373,7 +441,14 @@ fn read_slot(seen: &SaveSeen, cash: Option<i64>, imported: bool) -> Result<Optio
         None
     };
     tracing::info!("mod state: state of {} (read v{}) from {} (version {}): {why}; {} lines: {}", seen.name, seen.version, path.display(), p.version, lines.len(), lines.join("; "));
-    Ok(Some(Slot { lines, lot, buckme, hangar }))
+    // Imported built-in saves and DLL saves have independent counters.
+    let newer_local_state = !imported && p.written.is_some_and(|v| v > seen.version);
+    if newer_local_state {
+        tracing::warn!("mod state: {} is newer than the v{} slot counter; preserving the embedded drawing", path.display(), seen.version);
+    }
+    let exact_current = !imported && p.written == Some(seen.version) && p.cash.is_some() && p.cash == effective;
+    let sampled = effective.is_some_and(|c| p.has(c));
+    Ok(Some(Slot { lines, lot, buckme, hangar, newer_local_state, exact_current, sampled }))
 }
 
 fn read_state(seen: &SaveSeen, cash: Option<i64>, built_in: Option<&Path>) -> Result<Slot, String> {
@@ -411,17 +486,20 @@ fn load_slot(seen: Option<&SaveSeen>, cash: Option<i64>) -> Result<Slot, String>
 /// # Safety
 /// On the script thread with the loaded inventory, as tick.
 unsafe fn apply(seen: Option<SaveSeen>, image: usize, inventory: u32) {
+    let ended = crate::shopmoney::ended();
     // SAFETY: the caller verified that the new inventory is ready.
     let all = unsafe { crate::shopmoney::stacks(image, inventory) };
     let cash = Some(crate::shopmoney::total(&all));
     let _write = WRITE.lock().unwrap_or_else(|e| e.into_inner());
     READY.store(false, Ordering::Release);
+    let pending = crate::shopmoney::buckme::compat::finish(seen.as_ref(), inventory, &all, ended);
     let loaded = load_slot(seen.as_ref(), cash);
     let mut valid = loaded.is_ok();
-    let Slot { lines, lot, buckme, hangar } = loaded.unwrap_or_else(|why| {
+    let mut slot = loaded.unwrap_or_else(|why| {
         tracing::warn!("mod state: {why}; writes blocked until another slot is loaded");
         Slot::default()
     });
+    let buckme = slot.buckme;
     if let Some(saved) = buckme {
         // SAFETY: validated slot, matching inventory snapshot, script thread.
         valid = unsafe { saved.restore(image, inventory, &all) };
@@ -438,9 +516,10 @@ unsafe fn apply(seen: Option<SaveSeen>, image: usize, inventory: u32) {
     };
     {
         let mut s = STORE.lock().unwrap_or_else(|e| e.into_inner());
-        s.container = seen.as_ref().map(|v| v.name.clone());
-        s.version = seen.as_ref().map_or(0, |v| v.version);
+        s.current = seen.clone();
     }
+    let protect_draft = valid && seen.as_ref().is_some_and(|v| slot.restore_draft(v));
+    let Slot { lines, lot, hangar, exact_current, sampled, .. } = slot;
     crate::business::restore(&lines);
     crate::shopempire::restore(&lines);
     crate::shopstash::restore(&lines);
@@ -448,12 +527,18 @@ unsafe fn apply(seen: Option<SaveSeen>, image: usize, inventory: u32) {
     // Replace all homes before the room fixtures are rebuilt. Older slots
     // have no layout records and start with the original furnishings.
     crate::shoplayout::restore(if valid { &lines } else { &[] });
+    crate::shoprooms::architect::restore(if valid { &lines } else { &[] }, protect_draft);
+    // The game may have cut the BuckMe balance that came back above.
+    // SAFETY: as the first look at this inventory.
+    let held = if buckme.is_some() { unsafe { crate::shopmoney::stacks(image, inventory) } } else { all.clone() };
+    crate::shoprooms::house::restore(if valid { &lines } else { &[] }, crate::shopmoney::total(&held), sampled);
     crate::shoprooms::fixture_restore(&lines);
     crate::shoppets::restore(&lines);
     crate::shoprooms::yacht::restore(&lines);
     crate::shoprooms::cruise::restore(&lines);
     crate::shoprooms::guards::restore(&lines);
     crate::shop::med::restore(if valid { &lines } else { &[] });
+    crate::shopconcierge::restore(if valid { &lines } else { &[] });
     crate::business::upgrades::restore(&lines);
     crate::shoprooms::fitness::restore(&lines);
     crate::shoprooms::lot::restore(&lines, destination, lot.as_deref());
@@ -466,7 +551,7 @@ unsafe fn apply(seen: Option<SaveSeen>, image: usize, inventory: u32) {
     // Compare sets of owner records. The account sample is kept separately.
     // ("s amount 0", written by builds before 4756bef, is what no stash line
     // restores: left out on both sides.)
-    let tags = ["b ", "e ", "s ", "h ", "f ", "layout ", "furniture ", "pets ", "g ", "pandamed ", "u ", "y ", "c ", "t ", "l ", "a "];
+    let tags = ["b ", "e ", "s ", "h ", "f ", "layout ", "furniture ", "pm_architect ", "pm_house ", "pets ", "g ", "pandamed ", "u ", "y ", "c ", "circle ", "t ", "l ", "a "];
     let read: Vec<String> = lines.iter()
         .filter(|l| tags.iter().any(|t| l.starts_with(t)))
         .map(|l| strip(l)).filter(|l| l != "s amount 0").collect();
@@ -475,8 +560,36 @@ unsafe fn apply(seen: Option<SaveSeen>, image: usize, inventory: u32) {
     tracing::info!("mod state: applied; the owners hold {} lines, {} the lines taken: {}", held.len(), if same { "the same as" } else { "NOT the same as" }, held.join("; "));
     POINTS.lock().unwrap_or_else(|e| e.into_inner()).clear();
     SAMPLE_NEXT.store(0, Ordering::Relaxed);
+    // A title save can arrive immediately after READY. Seed the first
+    // balance sample here while the save callback is still excluded.
+    let mut verified = false;
+    if valid && crate::shopmoney::idle() && ended == crate::shopmoney::ended() {
+        // SAFETY: still on the script thread with the same checked inventory.
+        let after = unsafe { crate::shopmoney::stacks(image, inventory) };
+        if crate::shopmoney::buckme::compat::matches_restore(&all, buckme, &after) {
+            unsafe { sample(image, inventory, &after) };
+            SAMPLE_ENDED.store(ended, Ordering::Relaxed);
+            verified = ended == crate::shopmoney::ended() && crate::shopmoney::idle();
+        }
+    }
     GENERATION.fetch_add(1, Ordering::AcqRel);
     READY.store(valid, Ordering::Release);
+    // This is an observed title commit, never a new save request. Do not
+    // replace a stale, imported, alternate or unverified account record.
+    if valid && !matches!(pending, Ok(None)) {
+        let points = POINTS.lock().unwrap_or_else(|e| e.into_inner());
+        let same_bank = points.last().is_some_and(|p|
+            tagged(&lines, "buckme").eq(tagged(&p.lines, "buckme")));
+        drop(points);
+        if let Ok(Some(committed)) = pending
+            && verified && same && same_bank && exact_current && !protect_draft
+        {
+            write_ready(&committed);
+        } else {
+            tracing::warn!("mod state: startup save could not be paired with the loaded balance; leaving previous state intact");
+            larp_hle::settings::shop::status("BuckMe was still loading when the game saved. Save again to keep your balance.");
+        }
+    }
     if !valid {
         larp_hle::settings::shop::status("PandaMart could not read this save. Check the save files before reloading.");
     }
@@ -524,6 +637,10 @@ pub(crate) unsafe fn tick(image: usize, handler: usize, now: u64) {
         return;
     }
     let (loads, seen) = xgamesave::last_load();
+    if generation() == 0 && !ready() && crate::shopmoney::buckme::compat::waiting(loads, inventory, now, || {
+        // SAFETY: we just checked the inventory on the script thread.
+        unsafe { crate::shopmoney::stacks(image, inventory) }
+    }) { return; }
     let mut s = STORE.lock().unwrap_or_else(|e| e.into_inner());
     let first = !READY.load(Ordering::Acquire) && s.noticed.is_none() && GENERATION.load(Ordering::Acquire) == 0;
     if first {
@@ -561,6 +678,9 @@ pub(crate) unsafe fn tick(image: usize, handler: usize, now: u64) {
     s.ped = me;
     let stable = s.noticed.is_none();
     drop(s);
+    if stable && ready() {
+        draft::flush(now);
+    }
     // A vault transfer owns the money slot until its single bank request
     // settles. Never require another hold or the player to stay in the room.
     if stable && ready() && crate::shopmoney::vault::busy() {
@@ -647,7 +767,7 @@ pub(crate) fn field<T: std::str::FromStr>(words: &[&str], name: &str) -> Option<
 mod tests {
     use super::*;
 
-    fn with_slots(test: impl FnOnce(&SaveSeen, &SaveSeen)) {
+    pub(super) fn with_slots(test: impl FnOnce(&SaveSeen, &SaveSeen)) {
         let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
         let root = std::env::temp_dir().join(format!("pandamart-slots-{}-{stamp}", std::process::id()));
         std::fs::create_dir(&root).unwrap();
@@ -657,6 +777,54 @@ mod tests {
         std::fs::create_dir_all(&built_in.mod_dir).unwrap();
         test(&dll, &built_in);
         std::fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn failed_mod_write_keeps_the_title_save_as_destination_and_revision() {
+        with_slots(|a, _| {
+            let store = Mutex::new(Store { loads: 1, noticed: None, ped: [0; 2], current: Some(a.clone()) });
+            let b = SaveSeen { name: "SARC0016".into(), version: 3, ..a.clone() };
+            let next = SaveSeen { version: 4, ..b.clone() };
+            for (seen, expected_from) in [(&b, "SARC0015 version 1"), (&next, "SARC0016 version 3")] {
+                let result = write_for_commit(&store, seen, |from| {
+                    assert_eq!(from, expected_from);
+                    assert!(store.try_lock().is_ok());
+                    Err(std::io::ErrorKind::PermissionDenied.into())
+                });
+                assert!(result.is_err());
+                let active = store.lock().unwrap().current.clone().unwrap();
+                assert_eq!(active.name, seen.name);
+                assert_eq!(active.version, seen.version);
+                assert_eq!(active.mod_dir, seen.mod_dir);
+            }
+        });
+    }
+
+    #[test]
+    fn older_counter_cannot_overlay_a_newer_local_drawing() {
+        with_slots(|dll, built_in| {
+            let embedded = vec![
+                "pm_architect 1 draft 0 1".to_owned(),
+                "pm_architect 1 floor 0 0 -14 0 14 18 double 0 0 limestone right attached front 3 11 9 flat 0".to_owned(),
+            ];
+            let mut older = embedded.clone();
+            older[1] = older[1].replace("double", "pivot");
+            let side = dll.mod_dir.join("architect-SARC0015.txt");
+            let draft = format!("architect-draft 1 SARC0015 1 2\n{}\n", older.join("\n"));
+            std::fs::write(&side, &draft).unwrap();
+            // A high built-in revision has no bearing on this DLL's v1 draft.
+            std::fs::write(file_of(built_in), compose(built_in, "-", &embedded, None, &[])).unwrap();
+            let mut imported = read_state(dll, None, Some(&built_in.mod_dir)).unwrap();
+            assert!(!imported.restore_draft(dll));
+            assert_eq!(imported.lines, older);
+
+            let newer = SaveSeen { version: 2, ..dll.clone() };
+            std::fs::write(file_of(&newer), compose(&newer, "-", &embedded, None, &[])).unwrap();
+            let mut local = read_state(dll, None, Some(&built_in.mod_dir)).unwrap();
+            assert!(local.restore_draft(dll));
+            assert_eq!(local.lines, embedded);
+            assert_eq!(std::fs::read_to_string(side).unwrap(), draft);
+        });
     }
 
     #[test]

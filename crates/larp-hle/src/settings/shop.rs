@@ -15,7 +15,7 @@ pub struct Entry {
 }
 
 static CATALOG: OnceLock<Vec<Entry>> = OnceLock::new();
-/// The key asked for, with bit 32 set; 0 when nothing is asked.
+/// The requested key plus its displayed offer ID, submitted atomically.
 static WANT: AtomicU64 = AtomicU64::new(0);
 // Store both strings together so a new notice cannot inherit a previous
 // purchase refusal's colouring during concurrent refreshes.
@@ -151,7 +151,8 @@ pub fn shown(e: &Entry) -> String {
 
 /// The menu asks for the vehicle with `key`.
 pub(super) fn want(key: u32) {
-    WANT.store(u64::from(key) | 1 << 32, Ordering::Release);
+    let offer = live(key).offer_id;
+    WANT.store(u64::from(key) | (u64::from(offer.max(1)) << 32), Ordering::Release);
 }
 
 /// Asks for the vehicle with `key` as the menu would.
@@ -159,11 +160,11 @@ pub fn ask(key: u32) {
     want(key);
 }
 
-/// The key the menu asked for since the last call, if any.
-pub fn wanted() -> Option<u32> {
+/// Return the selection and the version of any timed offer on that row.
+pub fn wanted() -> Option<(u32,u32)> {
     match WANT.swap(0, Ordering::AcqRel) {
         0 => None,
-        v => Some(v as u32),
+        v => Some((v as u32, (v >> 32) as u32)),
     }
 }
 
@@ -224,6 +225,8 @@ pub struct Detail {
 /// stock), given by the application every half second or so.
 #[derive(Clone, Default, PartialEq, Debug)]
 pub struct Live {
+    /// IDs above 1 let a limited-time seller reject a stale selection.
+    pub offer_id: u32,
     /// A chip beside the name ("Owned", "Owned x2").
     pub tag: Option<String>,
     /// Lines on the row's page.
@@ -785,6 +788,12 @@ pub mod lotlist;
 
 #[path = "valet.rs"]
 pub mod valet;
+
+#[path = "slip.rs"]
+pub mod slip;
+
+#[path = "plotsale.rs"]
+pub mod plotsale;
 
 #[path = "furniture.rs"]
 pub mod furniture;

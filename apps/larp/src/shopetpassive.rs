@@ -1,6 +1,7 @@
-//! A pet is a stationary, non-contact actor. Only change the particular
-//! animal made by this home. Never alter a relationship between whole groups.
+//! Pets stay isolated at rest. Only an owned domestic cat or dog can use
+//! normal floor contact for a checked, short walk. Never change group rules.
 
+use crate::modaddr::vise;
 use super::{BLOCK_EVENTS, DELETE_PED, DOES_EXIST, INVINCIBLE, KEEP_TASK, SET_MISSION_ENTITY, call};
 use super::super::{CLEAR_PED_TASKS_NOW, FREEZE_ENTITY_POSITION, GET_ENTITY_HEALTH, GET_ENTITY_MODEL, palmer};
 use crate::{modaddr::Addr, shop::joaat};
@@ -9,14 +10,14 @@ type Ped = [u64; 2];
 
 // Same resolved calls as palmer, guards, yacht and cruise crew.
 const PLAYER_ALLY: u32 = joaat(b"rel_player_ally");
-const SET_REL: Addr = Addr(0x4bd_a5d0);
-const EVENTS_BLOCKED: Addr = Addr(0x4bc_a690);
-const IS_A_PLAYER: Addr = Addr(0x4bc_fb50);
-const COMBAT_ATTR: Addr = Addr(0x3cd_7a40);
+const SET_REL: Addr = vise::PED::SET_PED_RELATIONSHIP_GROUP_HASH;
+const EVENTS_BLOCKED: Addr = vise::PED::_GET_BLOCKING_OF_NON_TEMPORARY_EVENTS;
+const IS_A_PLAYER: Addr = vise::PED::IS_PED_A_PLAYER;
+const COMBAT_ATTR: Addr = vise::PED::SET_PED_COMBAT_ATTRIBUTES;
 const ALWAYS_FIGHT: u64 = 7;
-const STAND_STILL: Addr = Addr(0x44c_84e0);
-const SET_COLLISION: Addr = Addr(0x3c1_34d0);
-const COLLISION_DISABLED: Addr = Addr(0x3c0_9ca0);
+const STAND_STILL: Addr = vise::TASK::TASK_STAND_STILL;
+const SET_COLLISION: Addr = vise::ENTITY::SET_ENTITY_COLLISION;
+const COLLISION_DISABLED: Addr = vise::ENTITY::GET_ENTITY_COLLISION_DISABLED;
 
 /// Check before creating the actor. A missing query would otherwise read
 /// as zero (e.g. a misleading negative result from IS_PED_IN_COMBAT).
@@ -35,7 +36,7 @@ pub(super) fn available(image: usize) -> bool {
 ///
 /// # Safety
 /// On the room maker thread with the current game image.
-pub(super) unsafe fn live(image: usize, pet: Ped, expected_model: u64) -> bool {
+pub(in crate::shoprooms) unsafe fn live(image: usize, pet: Ped, expected_model: u64) -> bool {
     // SAFETY: the maker polls the same two-cell handles used by cruise crew.
     unsafe {
         expected_model != 0 && pet != [0; 2] && image + IS_A_PLAYER != 0
@@ -48,6 +49,7 @@ pub(super) unsafe fn live(image: usize, pet: Ped, expected_model: u64) -> bool {
 #[derive(Default)]
 pub(super) struct Watch {
     ready: bool,
+    walking: bool,
     next_log: u64,
     last_health: Option<(i32, i32)>,
 }
@@ -62,12 +64,40 @@ struct State {
 }
 
 impl State {
-    fn calm(self) -> bool {
-        self.group == PLAYER_ALLY && self.blocked && self.isolated && !self.owner_combat && !self.combat
+    fn calm(self, walking: bool) -> bool {
+        self.group == PLAYER_ALLY && self.blocked && self.isolated != walking && !self.owner_combat && !self.combat
     }
 }
 
+pub(super) fn domestic(id: usize) -> bool {
+    use crate::shoppets::{model, slot};
+    (slot(id) == 1 && model(id).starts_with("crm_cat_"))
+        || (slot(id) == 2 && model(id).starts_with("crm_dog_"))
+}
+
 impl Watch {
+    /// # Safety
+    /// Called only by the maker following the live identity and safety
+    /// checks below, for a domestic pet on a verified floor.
+    pub(super) unsafe fn walk(&mut self, image: usize, pet: Ped, id: usize, moving: bool) -> bool {
+        if !self.ready || !domestic(id) || self.walking == moving {
+            return false;
+        }
+        let [a, b] = pet;
+        unsafe {
+            if moving {
+                call(image + SET_COLLISION, &[a, b, 1, 1, 0]);
+                call(image + FREEZE_ENTITY_POSITION, &[a, b, 0]);
+            } else {
+                call(image + STAND_STILL, &[a, b, u64::from(u32::MAX)]);
+                call(image + FREEZE_ENTITY_POSITION, &[a, b, 1]);
+                call(image + SET_COLLISION, &[a, b, 0, 1, 0]);
+            }
+        }
+        self.walking = moving;
+        true
+    }
+
     /// Apply on the first maker tick with a live handle, then check every
     /// tick. False means clear this pet from its slot immediately. No retry
     /// on this visit. A newly requested animal must start with a fresh Watch.
@@ -104,7 +134,7 @@ impl Watch {
                 owner_combat: call(image + palmer::IN_COMBAT, &[a, b, me[0], me[1]])[0] & 255 != 0,
                 combat: call(image + palmer::IN_COMBAT, &[a, b, 0, 0])[0] & 255 != 0,
             };
-            if !state.calm() {
+            if !state.calm(self.walking) {
                 call(image + CLEAR_PED_TASKS_NOW, &[a, b, 0, 0]);
                 tracing::warn!("pet unsafe: {name} {state:?}");
                 return false;
@@ -135,12 +165,22 @@ mod tests {
     #[test]
     fn a_pet_is_only_safe_if_all_protections_hold_and_neither_combat_query_fires() {
         let calm = State { group: PLAYER_ALLY, blocked: true, isolated: true, owner_combat: false, combat: false };
-        assert!(calm.calm());
-        assert!(!State { combat: true, ..calm }.calm());
-        assert!(!State { owner_combat: true, ..calm }.calm());
-        assert!(!State { isolated: false, ..calm }.calm());
-        assert!(!State { blocked: false, ..calm }.calm());
-        assert!(!State { group: 0, ..calm }.calm());
+        for walking in [false, true] {
+            let state = State { isolated: !walking, ..calm };
+            assert!(state.calm(walking));
+            assert!(!state.calm(!walking));
+            assert!(!State { combat: true, ..state }.calm(walking));
+            assert!(!State { owner_combat: true, ..state }.calm(walking));
+            assert!(!State { blocked: false, ..state }.calm(walking));
+            assert!(!State { group: 0, ..state }.calm(walking));
+        }
         assert!(!available(0));
+    }
+
+    #[test]
+    fn only_house_cats_and_dogs_can_leave_isolation() {
+        for id in 0..crate::shoppets::COUNT {
+            assert_eq!(domestic(id), matches!(id, 1 | 2 | 22..=36), "id {id}");
+        }
     }
 }

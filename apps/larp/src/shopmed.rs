@@ -50,7 +50,7 @@ fn recovery_home(way: &shopentry::Way, owns: impl FnOnce(u32) -> bool) -> Option
     }
     // A missing dynamic door has z = -1000. Never send the crew there
     // or to an interior that may be miles from its street entrance.
-    let door = way.door();
+    let door = way.street();
     (door[2] > -100.0 && door.iter().all(|v| v.is_finite()) && door != [0.0; 4])
         .then_some((way.key, way.name, door))
 }
@@ -68,7 +68,7 @@ pub(crate) fn destination() -> Option<Destination> {
 }
 
 fn pending() -> bool {
-    super::PREPAY.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|p| p.0 == KEY)
+    super::PREPAY.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|p| p.key == KEY)
 }
 
 fn eligibility(ready: bool, paying: bool, covered: bool, has_home: bool) -> Result<(), &'static str> {
@@ -176,6 +176,14 @@ mod tests {
         for (ready, pending) in [(false, false), (true, true)] {
             let blocked = listing(ready, pending, false, None, |_| panic!("not ready to show homes"));
             assert!(blocked.disabled && blocked.links.is_empty());
+        }
+    }
+
+    #[test]
+    fn recovery_keeps_the_ambulance_outside_private_gates() {
+        for (key, gate) in [(shopentry::STARFISH_MANSION, shopentry::STARFISH_GATE), (0x398a_64a7, shopentry::WATSON_GATE)] {
+            assert_eq!(home(Some(key), |k| k == key).unwrap().2, gate);
+            assert!(home(Some(key), |_| false).is_none());
         }
     }
 

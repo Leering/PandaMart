@@ -4,15 +4,20 @@
 //! At their own Panda Key dock an owner can recall an active, empty
 //! watercraft without starting a new delivery.
 
-use crate::modaddr::Addr;
+use crate::modaddr::{Addr, vise};
 use crate::shopmap::Collection;
 use crate::shoprooms::yacht::water;
 use larp_hle::settings::shop as menu;
 use std::sync::{LazyLock, Mutex};
 
-const INVENTORY_ID_FROM_PED: Addr = Addr(0x3e8_a2d0);
-const COUNT_WITH_ITEMID: Addr = Addr(0x3e8_a820);
+const INVENTORY_ID_FROM_PED: Addr = vise::INVENTORY::_INVENTORY_GET_INVENTORY_ID_FROM_PED;
+const COUNT_WITH_ITEMID: Addr = vise::INVENTORY::_INVENTORY_GET_ITEM_QUANTITY_WITH_ITEMID;
 const FIRST: u32 = menu::valet::FIRST;
+
+// Stock audit row 117. The inventory item exists, but this title has
+// no world model for it. Preserve its index and existing save records.
+pub(crate) const SUBMERSIBLE: u32 = 0xaa1f_d368;
+pub(crate) const NO_SUB: &str = "The Submersible is unavailable in this game build.";
 
 // The catalogue uses a spec item id. My Vehicles builds one row per
 // vehicle and passes the low half of the model hash (run 655).
@@ -164,6 +169,10 @@ pub(crate) fn follow(me: Entity, generation: u64, observe: impl FnOnce(Entity, u
 }
 
 pub(crate) fn ask(key: u32) {
+    if key == SUBMERSIBLE {
+        menu::status(NO_SUB);
+        return;
+    }
     if crate::shopphone::aircraft_spec(key) {
         menu::status(crate::shopphone::AIRCRAFT_UNAVAILABLE);
         return;

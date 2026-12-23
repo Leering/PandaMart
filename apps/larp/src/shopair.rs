@@ -6,7 +6,7 @@ use super::{
     REQUEST_COLLISION_AT_COORD, SET_ENTITY_AS_MISSION_ENTITY, SET_ENTITY_COORDS_NO_OFFSET, SET_ENTITY_ROTATION, SHAPE_RESULT, TASK_PIN, TASK_UNPIN,
     call, dims, lottest, mm3, place, read_u64, rides::Command, spawn_allowed, token_of, unplace, with_program,
 };
-use crate::modaddr::Addr;
+use crate::modaddr::{Addr, vise};
 use crate::shopprompt::{self, Source};
 use larp_hle::settings::shop as menu;
 use std::sync::Mutex;
@@ -49,32 +49,32 @@ pub(super) unsafe fn start_driver(image: usize, native: usize, model: u64, pos: 
 }
 
 // These signatures are shared with the lot, guards, and photo shoots.
-const REQUEST_MODEL: Addr = Addr(0x446_1060);
-const MODEL_LOADED: Addr = Addr(0x446_95e0);
-const MODEL_RELEASE: Addr = Addr(0x446_0770);
+const REQUEST_MODEL: Addr = vise::STREAMING::REQUEST_MODEL;
+const MODEL_LOADED: Addr = vise::STREAMING::HAS_MODEL_LOADED;
+const MODEL_RELEASE: Addr = vise::STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED;
 // While the helicopter is high above a marker, the city can be drawn
 // without its ground collision. Stream the target as the photo survey does.
-const STREAM_AT: Addr = Addr(0x446_a220);
-const CLEAR_STREAM: Addr = Addr(0x445_c750);
-const ENGINE_ON: Addr = Addr(0x4a9_3160);
-const ON_GROUND: Addr = Addr(0x4a9_4020);
-const INTO_VEHICLE: Addr = Addr(0x4bf_8ea0);
-const IN_VEHICLE: Addr = Addr(0x4bf_5fa0);
-const IN_ANY: Addr = Addr(0x4bf_5e90);
-const PED_IN_SEAT: Addr = Addr(0x4a8_5110);
-const FREE_SEAT: Addr = Addr(0x4a8_a720);
-const LEAVE: Addr = Addr(0x44c_7440);
-const BLOCK_EVENTS: Addr = Addr(0x4bd_5cb0);
-const PILOT_RELEASE: Addr = Addr(0x3c1_2f70);
-const VEHICLE_RELEASE: Addr = Addr(0x3c1_3060);
-const DELETE_PED: Addr = Addr(0x4bc_9280);
-const DELETE_VEHICLE: Addr = Addr(0x4a8_0530);
-const PASSENGERS: Addr = Addr(0x4a8_4370);
-const GROUND_Z: Addr = Addr(0x3e8_5910);
-const WATER_HEIGHT: Addr = Addr(0x4a8_79a0);
-const DEAD: Addr = Addr(0x4bd_0030);
-const CUTSCENE: Addr = Addr(0x4bf_56c0);
-const SWITCHING: Addr = Addr(0x445_fe00);
+const STREAM_AT: Addr = vise::STREAMING::SET_FOCUS_POS_AND_VEL;
+const CLEAR_STREAM: Addr = vise::STREAMING::CLEAR_FOCUS;
+const ENGINE_ON: Addr = vise::VEHICLE::SET_VEHICLE_ENGINE_ON;
+const ON_GROUND: Addr = vise::VEHICLE::SET_VEHICLE_ON_GROUND_PROPERLY;
+const INTO_VEHICLE: Addr = vise::PED::SET_PED_INTO_VEHICLE;
+const IN_VEHICLE: Addr = vise::PED::IS_PED_IN_VEHICLE;
+const IN_ANY: Addr = vise::PED::IS_PED_IN_ANY_VEHICLE;
+const PED_IN_SEAT: Addr = vise::VEHICLE::GET_PED_IN_VEHICLE_SEAT;
+const FREE_SEAT: Addr = vise::VEHICLE::IS_VEHICLE_SEAT_FREE;
+const LEAVE: Addr = vise::TASK::TASK_LEAVE_ANY_VEHICLE;
+const BLOCK_EVENTS: Addr = vise::PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS;
+const PILOT_RELEASE: Addr = vise::ENTITY::SET_PED_AS_NO_LONGER_NEEDED;
+const VEHICLE_RELEASE: Addr = vise::ENTITY::SET_VEHICLE_AS_NO_LONGER_NEEDED;
+const DELETE_PED: Addr = vise::PED::DELETE_PED;
+const DELETE_VEHICLE: Addr = vise::VEHICLE::DELETE_VEHICLE;
+const PASSENGERS: Addr = vise::VEHICLE::GET_VEHICLE_MAX_NUMBER_OF_PASSENGERS;
+const GROUND_Z: Addr = vise::MISC::GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD;
+const WATER_HEIGHT: Addr = vise::WATER::GET_WATER_HEIGHT;
+const DEAD: Addr = vise::PED::IS_PED_DEAD_OR_DYING;
+const CUTSCENE: Addr = vise::ANIMSCENE::_IS_CUTSCENE_PLAYING;
+const SWITCHING: Addr = vise::STREAMING::IS_PLAYER_SWITCH_IN_PROGRESS;
 const DRIVER_SEAT: u64 = u32::MAX as u64;
 const AIRCRAFT: &str = "swift";
 // The uniformed model already used by the ship's crew.

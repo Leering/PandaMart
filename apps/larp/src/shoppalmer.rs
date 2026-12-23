@@ -1,6 +1,7 @@
 //! Clear ambient occupants from owned properties and protect arriving owners.
 //! All changes belong to one validated character in one save generation.
 
+use crate::modaddr::vise;
 use super::{DOES_ENTITY_EXIST, GET_ENTITY_MODEL, IS_MISSION_ENTITY, call, dist, people_within};
 use crate::{business, modaddr::Addr, shop::{INVENTORY_ID_FROM_PED, joaat}, shopempire, shopentry, shopisland};
 use std::collections::HashMap;
@@ -13,9 +14,10 @@ const WATSON: u32 = 0x398a_64a7;
 // beside the pickup at (-4566, -2961, 3.2), 42 m from the back porch.
 // Use the same Watson deed at both ends of the property.
 const WATSON_DRIVE: [f32; 3] = [-4565., -2956., 3.2];
+const STARFISH_DRIVE: [f32; 3] = [615.85, 390.33, 4.7];
 const ALLY: u32 = joaat(b"rel_player_ally");
-const COUNT_WITH_ITEMID: Addr = Addr(0x3e8_a820);
-const ENTITY_SCRIPT: Addr = Addr(0x3c0_a820);
+const COUNT_WITH_ITEMID: Addr = vise::INVENTORY::_INVENTORY_GET_ITEM_QUANTITY_WITH_ITEMID;
+const ENTITY_SCRIPT: Addr = vise::ENTITY::GET_ENTITY_SCRIPT;
 
 // The Watson Bay safehouse and Palmer warehouse belong to the same
 // faction (script_hashes.tsv, rel_gang_la_polilla_negra). Only the
@@ -54,15 +56,15 @@ fn guard_model(model: u64) -> bool {
 }
 
 // The same resolved calls used by shopguards, shopcruise and shopbribes.
-pub(super) const GET_REL: Addr = Addr(0x4bc_d6a0);
-pub(super) const IN_COMBAT: Addr = Addr(0x3cd_46a0);
-const SET_REL: Addr = Addr(0x4bd_a5d0);
-const IS_A_PLAYER: Addr = Addr(0x4bc_fb50);
-const IS_PED_A_COP: Addr = Addr(0x3e8_c080);
-const DEAD_OR_DYING: Addr = Addr(0x4bd_0030);
-const EVENTS_BLOCKED: Addr = Addr(0x4bc_a690);
-const BLOCK_EVENTS: Addr = Addr(0x4bd_5cb0);
-const CUTSCENE: Addr = Addr(0x4bf_56c0);
+pub(super) const GET_REL: Addr = vise::PED::GET_PED_RELATIONSHIP_GROUP_HASH;
+pub(super) const IN_COMBAT: Addr = vise::PED::IS_PED_IN_COMBAT;
+const SET_REL: Addr = vise::PED::SET_PED_RELATIONSHIP_GROUP_HASH;
+const IS_A_PLAYER: Addr = vise::PED::IS_PED_A_PLAYER;
+const IS_PED_A_COP: Addr = vise::PED::_IS_PED_A_COP;
+const DEAD_OR_DYING: Addr = vise::PED::IS_PED_DEAD_OR_DYING;
+const EVENTS_BLOCKED: Addr = vise::PED::_GET_BLOCKING_OF_NON_TEMPORARY_EVENTS;
+const BLOCK_EVENTS: Addr = vise::PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS;
+const CUTSCENE: Addr = vise::ANIMSCENE::_IS_CUTSCENE_PLAYING;
 
 type Ped = [u64; 2];
 
@@ -71,7 +73,6 @@ pub(super) enum Site {
     Way(u32),
     Business(u32),
     Operation(usize),
-    UnmappedPair,
     Airfield,
     Island,
     Parking,
@@ -82,10 +83,9 @@ impl Site {
         match self {
             Self::Way(WATSON) => "watson",
             Self::Operation(PALMER) => "palmer",
-            Self::Way(key) => shopentry::WAYS.iter().find(|w| w.key == key).map_or("Persistence Road Garage", |w| w.name),
+            Self::Way(key) => shopentry::WAYS.iter().find(|w| w.key == key).map_or("property", |w| w.name),
             Self::Business(key) => business::BUSINESSES.iter().find(|b| b.key == key).map_or("business", |b| b.name),
             Self::Operation(i) => shopempire::OPS[i].name,
-            Self::UnmappedPair => "Diablo or Pegassi garage",
             Self::Airfield => "Northern Airfield",
             Self::Island => shopisland::NAME,
             Self::Parking => "Vice Dock parking",
@@ -111,10 +111,6 @@ impl Site {
             Self::Way(key) => count(key),
             Self::Business(key) => business::owns(key),
             Self::Operation(i) => shopempire::owns_op(i) == Some(true),
-            // See shopphotos::LOOSE_GARAGES. The two unnamed keys have no
-            // confirmed order, and the Bayside key may refer to Diablo in
-            // game data. Require every candidate deed at these two markers.
-            Self::UnmappedPair => count(0x1d28_5cdb) && count(0x3bb3_ec12) && count(0x242f_09fb),
             Self::Airfield => super::hangar::owned(),
             Self::Island => shopisland::listed() && shopentry::owned(shopisland::KEY),
             Self::Parking => larp_hle::settings::shop::lotlist::inventory().bays > 0,
@@ -164,10 +160,12 @@ impl Area {
             Site::Way(WATSON) if self.at == WATSON_DRIVE => (17., 12.),
             Site::Way(WATSON) if self.at == point(shopentry::WATSON_GATE) => (4., 3.),
             Site::Way(WATSON) => (32., 14.),
+            Site::Way(shopentry::STARFISH_MANSION) if self.at == point(shopentry::STARFISH_GATE) => (4., 6.),
+            Site::Way(shopentry::STARFISH_MANSION) if self.at == STARFISH_DRIVE => (18., 6.),
             Site::Way(0x16aa_abe0 | 0x85e7_36e9 | shopentry::MOTOR_LODGE) => (6., 3.), // neighbouring motel doors
             Site::Way(shopentry::CUBA_UPSTAIRS) => (5., 1.75), // keep the unit below independent
             Site::Way(_) if self.radius > 9. => (20., 12.),
-            Site::Way(_) | Site::UnmappedPair => (14., 10.),
+            Site::Way(_) => (14., 10.),
             Site::Business(_) => (24., 12.),
             Site::Operation(PALMER) => (65., 6.), // away check is at 72 m
             Site::Operation(_) => (30., 12.),
@@ -213,7 +211,7 @@ fn areas() -> &'static [Area] {
             let radius = match w.key {
                 WATSON => 18.0,
                 0x16aa_abe0 | 0x85e7_36e9 | shopentry::MOTOR_LODGE | shopentry::CUBA_UPSTAIRS => 5.0,
-                _ if w.made.is_none() => 9.0,
+                _ if !shopentry::is_home(w) => 9.0,
                 _ => 12.0,
             };
             areas.push(Area { site, at, radius, exterior: true });
@@ -222,17 +220,17 @@ fn areas() -> &'static [Area] {
         // check. Include that entrance without extending across the road.
         areas.push(Area { site: Site::Way(WATSON), at: WATSON_DRIVE, radius: 9., exterior: true });
         areas.push(Area { site: Site::Way(WATSON), at: point(shopentry::WATSON_GATE), radius: 4., exterior: true });
-        // Three garage markers without a shopentry::Way. CptnTrainer map
-        // data (CC BY 4.0), as in shopphotos::LOOSE_GARAGES.
-        areas.push(Area { site: Site::Way(0x846a_e545), at: [-1709.16, 2633.99, 14.01], radius: 9.0, exterior: true });
-        for at in [[-1364.96, -378.16, 4.17], [-2.88, -1002.5, 5.33]] {
-            areas.push(Area { site: Site::UnmappedPair, at, radius: 9.0, exterior: true });
-        }
+        let mansion = Site::Way(shopentry::STARFISH_MANSION);
+        areas.push(Area { site: mansion, at: STARFISH_DRIVE, radius: 9., exterior: true });
+        areas.push(Area { site: mansion, at: point(shopentry::STARFISH_GATE), radius: 4., exterior: true });
         for b in &business::BUSINESSES {
             areas.push(Area { site: Site::Business(b.key), at: point(b.spot), radius: 16.0, exterior: true });
         }
         for (i, op) in shopempire::OPS.iter().enumerate() {
             areas.push(Area { site: Site::Operation(i), at: point(op.spot), radius: if i == PALMER { 65.0 } else { 20.0 }, exterior: true });
+            if let Some(at) = op.gate {
+                areas.push(Area { site: Site::Operation(i), at, radius: 6.0, exterior: true });
+            }
         }
         // Cover the apron, boarding spot and the line of parked planes.
         // No changes to unrelated pilots, police or the surrounding woods.
@@ -332,9 +330,9 @@ fn grounds(area: Area, at: [f32; 3]) -> bool {
         Site::Way(shopentry::SKY_LOFT | 0x5c9c_70e7 | 0x01c6_75fb) => return false,
         Site::Way(0x16aa_abe0 | 0x85e7_36e9 | shopentry::MOTOR_LODGE) => 2.2,
         Site::Way(shopentry::CUBA_UPSTAIRS) => return (at[2] - a.at[2]).abs() < 1.75 && dist(at, a.at) <= 2.2,
-        Site::Way(WATSON) => a.radius,
+        Site::Way(WATSON | shopentry::STARFISH_MANSION) => a.radius,
         Site::Way(shopentry::EAST_GRACE | shopentry::BELVILLE) => 5.0,
-        Site::Way(_) | Site::Business(_) | Site::UnmappedPair => 4.0,
+        Site::Way(_) | Site::Business(_) => 4.0,
         Site::Operation(_) | Site::Airfield => a.radius,
         Site::Parking => return super::lot::on_lot(at),
         Site::Island => return true, // locate already checked the full footprint
@@ -351,7 +349,7 @@ fn on_property(area: Option<Area>, inside: Option<Interior>, at: [f32; 3], shell
     area.filter(|&a| grounds(a, at)).map(|a| a.site.label())
 }
 
-const DELETE_PED: Addr = Addr(0x4bc_9280);
+const DELETE_PED: Addr = vise::PED::DELETE_PED;
 
 // The Watson compound can repopulate independently of ordinary ambient
 // pedestrians. These guards belong to the free-roam compound script. Never
@@ -409,11 +407,11 @@ pub(super) unsafe fn compound_tick(image: usize, handler: usize, now: u64) {
     }
 }
 
-const RELEASE_PED: Addr = Addr(0x3c1_2f70);
+const RELEASE_PED: Addr = vise::ENTITY::SET_PED_AS_NO_LONGER_NEEDED;
 // DELETE_PED requires the caller to own the ambient actor. Never take
 // a mission actor or steal a handle from another script. Return any
 // rejected candidate to the population manager before guard fallback.
-unsafe fn vacate(image: usize, me: Ped, ped: Ped, model: u64, label: &str) -> bool {
+unsafe fn vacate(image: usize, me: Ped, ped: Ped, model: u64) -> bool {
     unsafe {
         if [DELETE_PED, RELEASE_PED, super::SET_ENTITY_AS_MISSION_ENTITY].iter().any(|&a| image + a == 0)
             || !super::ambient_guest(image, me, ped, model) { return false; }
@@ -422,9 +420,7 @@ unsafe fn vacate(image: usize, me: Ped, ped: Ped, model: u64, label: &str) -> bo
         let mut h = ped;
         call(image + DELETE_PED, &[h.as_mut_ptr() as u64]);
         let gone = call(image + DOES_ENTITY_EXIST, &ped)[0] & 255 == 0;
-        if gone {
-            tracing::info!("property: {label} cleared ambient NPC {model:#018x}");
-        } else if call(image + GET_ENTITY_MODEL, &ped)[0] == model {
+        if !gone && call(image + GET_ENTITY_MODEL, &ped)[0] == model {
             let mut left = ped;
             call(image + RELEASE_PED, &[left.as_mut_ptr() as u64]);
         }
@@ -444,6 +440,9 @@ pub(super) struct Dock {
     generation: u64,
     next_scan: u64,
     next_watson_sample: u64,
+    // Native security posts can respawn several times a second. Coalesce
+    // only the log, never the ownership check or the actual removal.
+    clears: Option<(&'static str, u64, u64, u32)>,
     // Full handle and model. Never restore a group on a reused handle.
     changed: HashMap<(Ped, u64), Change>,
 }
@@ -502,12 +501,26 @@ pub(super) unsafe fn ambient(image: usize, ped: Ped, model: u64) -> bool {
 }
 
 impl Dock {
+    fn record_clear(&mut self, name: &'static str, model: u64, now: u64) -> Option<u32> {
+        if let Some((site, kind, due, count)) = &mut self.clears
+            && *site == name && *kind == model
+        {
+            *count += 1;
+            if now < *due { return None; }
+            *due = now + 10_000;
+            return Some(std::mem::take(count));
+        }
+        self.clears = Some((name, model, now + 10_000, 0));
+        Some(1)
+    }
+
     fn current(&mut self, generation: u64, ready: bool) -> bool {
         // World handles cannot be used after a load, even on a same-save reload.
         if self.generation != generation || !ready {
             self.changed.clear();
             self.next_scan = 0;
             self.next_watson_sample = 0;
+            self.clears = None;
             CHECK_COMPOUND_UNTIL.store(0, Ordering::Relaxed);
             self.generation = generation;
         }
@@ -575,7 +588,10 @@ impl Dock {
                             let eligible = super::ambient_guest(image, me, ped, model);
                             tracing::info!("property test: {model:#018x} at {at:.2?} shell {shell:#x} expected {expected:#x} eligible {eligible} site {label:?}");
                         }
-                        if let Some(name) = label && vacate(image, me, ped, model, name) {
+                        if let Some(name) = label && vacate(image, me, ped, model) {
+                            if let Some(count) = self.record_clear(name, model, now) {
+                                tracing::info!("property: {name} cleared ambient NPC {model:#018x} ({count} removed)");
+                            }
                             previous.remove(&(ped, model));
                             continue;
                         }
@@ -674,6 +690,18 @@ impl Dock {
 mod tests {
     use super::*;
 
+    #[test]
+    fn repeated_security_post_clears_share_one_log_until_the_site_or_save_changes() {
+        let mut dock = Dock::default();
+        assert_eq!(dock.record_clear("Villa", 1, 0), Some(1));
+        assert_eq!(dock.record_clear("Villa", 1, 130), None);
+        assert_eq!(dock.record_clear("Villa", 1, 9_900), None);
+        assert_eq!(dock.record_clear("Villa", 1, 10_000), Some(3));
+        assert_eq!(dock.record_clear("Bungalow", 1, 10_100), Some(1));
+        dock.current(1, true);
+        assert_eq!(dock.record_clear("Bungalow", 1, 10_200), Some(1));
+    }
+
     fn site(pos: [f32; 3]) -> Option<Site> {
         locate(pos).map(|a| a.site)
     }
@@ -763,19 +791,21 @@ mod tests {
         }
         for (i, op) in shopempire::OPS.iter().enumerate() {
             assert_eq!(site(point(op.spot)), Some(Site::Operation(i)));
+            assert_eq!(site(op.entrance()), Some(Site::Operation(i)));
         }
         for b in &business::BUSINESSES {
             assert_eq!(site(point(b.spot)), Some(Site::Business(b.key)));
         }
-        assert_eq!(site([-1709.16, 2633.99, 14.01]), Some(Site::Way(0x846a_e545)));
-        for pos in [[-1364.96, -378.16, 4.17], [-2.88, -1002.5, 5.33]] {
-            assert_eq!(site(pos), Some(Site::UnmappedPair));
+        for (pos, key) in [
+            ([-1709.16, 2633.99, 14.01], shopentry::PERSISTENCE_GARAGE),
+            ([-1364.96, -378.16, 4.17], shopentry::DIABLO_GARAGE),
+            ([-2.88, -1002.5, 5.33], shopentry::PEGASSI_GARAGE),
+        ] {
+            let garage = site(pos).unwrap();
+            assert_eq!(garage, Site::Way(key));
+            assert!(garage.owns_with(|k| k == key));
+            assert!(!garage.owns_with(|k| k != key));
         }
-        let candidates = [0x1d28_5cdb, 0x3bb3_ec12, 0x242f_09fb];
-        for missing in candidates {
-            assert!(!Site::UnmappedPair.owns_with(|k| k != missing));
-        }
-        assert!(Site::UnmappedPair.owns_with(|k| candidates.contains(&k)));
         assert_eq!(site([-42.73, 33.25, 1.95]), Some(Site::Parking));
         assert_eq!(site([-42.73, 33.25, 20.0]), None);
     }
@@ -828,6 +858,18 @@ mod tests {
         assert!(guard_area(outside).is_none());
         assert!(approach_area([-4550., -2985., 3.]).is_none());
         assert!(guard_area([-4557., -2967., 14.]).is_none());
+    }
+
+    #[test]
+    fn starfish_gate_and_drive_are_private_but_the_street_is_public() {
+        let gate = point(shopentry::STARFISH_GATE);
+        let area = locate(gate).unwrap();
+        assert_eq!(area.site, Site::Way(shopentry::STARFISH_MANSION));
+        assert!(local(area, gate, STARFISH_DRIVE));
+        assert!(local(area, gate, [594.60, 378.56, 4.27]));
+        assert!(grounds(area, gate));
+        assert!(!grounds(area, [645.2, 407.6, 4.3]));
+        assert!(guard_area([645.2, 407.6, 4.3]).is_none());
     }
 
     #[test]

@@ -4,7 +4,7 @@ use super::{
     DOES_ENTITY_EXIST, GET_ENTITY_COORDS, GET_ENTITY_MODEL, GET_INTERIOR_FROM_ENTITY,
     SET_ENTITY_AS_MISSION_ENTITY, THREAD_ID, air, call, lottest, mm3, place, rides, unplace,
 };
-use crate::modaddr::Addr;
+use crate::modaddr::{Addr, vise};
 use crate::shopprompt::{self, Source};
 use larp_hle::settings::shop as menu;
 use std::sync::Mutex;
@@ -20,26 +20,26 @@ const CLERKS: [&str; 2] = ["s_m_x_aa_ammunationcity_00", "s_m_x_aa_barstaffforma
 const FRONT: u64 = u32::MAX as u64;
 
 // Same model, seat and driving calls as shoprides. No waypoint or passenger tasks.
-const REQUEST: Addr = Addr(0x446_1060);
-const READY: Addr = Addr(0x446_95e0);
-const RELEASE: Addr = Addr(0x446_0770);
-const GROUND: Addr = Addr(0x4a9_4020);
-const BLOCK: Addr = Addr(0x4bd_5cb0);
-const SEAT: Addr = Addr(0x4bf_8ea0);
-const IN_ANY: Addr = Addr(0x4bf_5e90);
-const IN_CAR: Addr = Addr(0x4bf_5fa0);
-const FREE: Addr = Addr(0x4a8_a720);
-const OCCUPANT: Addr = Addr(0x4a8_5110);
-const DEAD: Addr = Addr(0x4bd_0030);
-const DRIVE: Addr = Addr(0x44c_9120);
-const CLEAR: Addr = Addr(0x44b_d630);
-const RESUME: Addr = Addr(0x4a9_58c0);
-const ENGINE: Addr = Addr(0x4a9_3160);
-const HALT: Addr = Addr(0x4a7_f340);
-const HANDBRAKE: Addr = Addr(0x4a9_3540);
-const SPEED: Addr = Addr(0x3c0_a900);
-const RELEASE_PED: Addr = Addr(0x3c1_2f70);
-const RELEASE_CAR: Addr = Addr(0x3c1_3060);
+const REQUEST: Addr = vise::STREAMING::REQUEST_MODEL;
+const READY: Addr = vise::STREAMING::HAS_MODEL_LOADED;
+const RELEASE: Addr = vise::STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED;
+const GROUND: Addr = vise::VEHICLE::SET_VEHICLE_ON_GROUND_PROPERLY;
+const BLOCK: Addr = vise::PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS;
+const SEAT: Addr = vise::PED::SET_PED_INTO_VEHICLE;
+const IN_ANY: Addr = vise::PED::IS_PED_IN_ANY_VEHICLE;
+const IN_CAR: Addr = vise::PED::IS_PED_IN_VEHICLE;
+const FREE: Addr = vise::VEHICLE::IS_VEHICLE_SEAT_FREE;
+const OCCUPANT: Addr = vise::VEHICLE::GET_PED_IN_VEHICLE_SEAT;
+const DEAD: Addr = vise::PED::IS_PED_DEAD_OR_DYING;
+const DRIVE: Addr = vise::TASK::TASK_VEHICLE_DRIVE_TO_COORD;
+const CLEAR: Addr = vise::TASK::CLEAR_PED_TASKS;
+const RESUME: Addr = vise::VEHICLE::STOP_BRINGING_VEHICLE_TO_HALT;
+const ENGINE: Addr = vise::VEHICLE::SET_VEHICLE_ENGINE_ON;
+const HALT: Addr = vise::VEHICLE::BRING_VEHICLE_TO_HALT;
+const HANDBRAKE: Addr = vise::VEHICLE::SET_VEHICLE_HANDBRAKE;
+const SPEED: Addr = vise::ENTITY::GET_ENTITY_SPEED;
+const RELEASE_PED: Addr = vise::ENTITY::SET_PED_AS_NO_LONGER_NEEDED;
+const RELEASE_CAR: Addr = vise::ENTITY::SET_VEHICLE_AS_NO_LONGER_NEEDED;
 
 static REQUESTED: Mutex<Option<(u64, bool)>> = Mutex::new(None);
 static ACTIVE: AtomicBool = AtomicBool::new(false);
@@ -322,7 +322,7 @@ fn continuation(curb: Pos, guide: Pos, road: impl FnOnce(Pos) -> Option<Pos>) ->
 // Try one clear spawn per maker tick, behind the camera first. Avoid
 // spawning around the player, on another level, or without a vehicle census.
 unsafe fn approach(image: usize, t: &Visit, player: Pos) -> Option<[f32; 4]> {
-    let camera = image + Addr(0x3cd_1fc0); // GET_GAMEPLAY_CAM_ROT as in shopbribes
+    let camera = image + vise::CAMERA::GET_GAMEPLAY_CAM_ROT; // GET_GAMEPLAY_CAM_ROT as in shopbribes
     let yaw = if camera == 0 {
         0.
     } else {
@@ -480,7 +480,7 @@ unsafe fn stage_checkout(image: usize, t: &Visit, player: Pos) {
     if t.drill_log_at.is_none()
         || !nearby(player, [-1068.10, -1015.84, 2.90], 5.)
         || [super::GET_ENTITY_HEADING, super::SET_ENTITY_HEADING, super::SET_ENTITY_COORDS,
-            super::REQUEST_COLLISION_AT_COORD, Addr(0x3e8_5910)]
+            super::REQUEST_COLLISION_AT_COORD, vise::MISC::GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD]
             .iter().any(|&a| image + a == 0)
     {
         return;

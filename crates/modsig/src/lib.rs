@@ -14,12 +14,13 @@ pub mod natives;
 pub mod pattern;
 pub mod resolve;
 pub mod table;
+pub mod vise;
 
 #[cfg(feature = "make")]
 pub mod make;
 
 pub use image::Image;
-pub use resolve::{Entry, Report, resolve};
+pub use resolve::{Entry, Report, resolve, resolve_given};
 
 /// Resolves the mod's whole list ([`table::ENTRIES`]).
 pub fn resolve_all(image: &Image) -> Report {

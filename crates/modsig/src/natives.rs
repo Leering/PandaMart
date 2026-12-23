@@ -24,25 +24,39 @@ pub struct Natives {
     pub by_id: HashMap<u64, Vec<u32>>,
 }
 
+/// The id the function at `rva` names as its own; None when it has not a
+/// handler's shape.
+pub fn names_itself(image: &Image, rva: u32) -> Option<u64> {
+    if !image.is_code(rva) {
+        return None;
+    }
+    let mem = image.bytes();
+    let start = rva as usize;
+    let window = mem.get(start..start + TEST_WITHIN + ARGC_TEST.len())?;
+    let k = memchr::memmem::find(window, &ARGC_TEST)?;
+    let target = js_target(mem, start + k + ARGC_TEST.len())?;
+    if !image.is_code(target as u32) {
+        return None;
+    }
+    id_mov(mem, target)
+}
+
 impl Natives {
     pub fn scan(image: &Image) -> Natives {
-        let mem = image.bytes();
         let mut by_id: HashMap<u64, Vec<u32>> = HashMap::new();
         for &f in &image.functions {
-            if !image.is_code(f) {
-                continue;
-            }
-            let start = f as usize;
-            let Some(window) = mem.get(start..start + TEST_WITHIN + ARGC_TEST.len()) else { continue };
-            let Some(k) = memchr::memmem::find(window, &ARGC_TEST) else { continue };
-            let after = start + k + ARGC_TEST.len();
-            let Some(target) = js_target(mem, after) else { continue };
-            if !image.is_code(target as u32) {
-                continue;
-            }
-            if let Some(id) = id_mov(mem, target) {
+            if let Some(id) = names_itself(image, f) {
                 by_id.entry(id).or_default().push(f);
             }
+        }
+        Natives { by_id }
+    }
+
+    /// Handlers known from elsewhere (VISE's list): id and offset, one each.
+    pub fn given(handlers: impl IntoIterator<Item = (u64, u32)>) -> Natives {
+        let mut by_id: HashMap<u64, Vec<u32>> = HashMap::new();
+        for (id, rva) in handlers {
+            by_id.entry(id).or_default().push(rva);
         }
         Natives { by_id }
     }

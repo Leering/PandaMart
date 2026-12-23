@@ -2,7 +2,10 @@
 //! find it in any build and its RVA in build 1794606036 as its key.
 //!
 //! Natives: their ids from natives-scan-1794606036.json (written by
-//! phone-mod\tools\maketable.py). Other entries: signatures written by
+//! phone-mod\tools\maketable.py), under the names VISE gives these ids
+//! in its native map for build 1.0.2.1 (VISE-NOTICE.txt in this crate; the
+//! test `native_names_are_vises` compares them with VISE's file). A row
+//! that had another name here before says so. Other entries: signatures written by
 //! `examples/sigmake.rs` on build 1794606036 and checked by the tests in
 //! `tests/exe.rs` (each matches exactly once and gives the old RVA).
 
@@ -30,28 +33,79 @@ const fn lot(name: &'static str, legacy: u32, kind: Kind) -> Entry {
     Entry { name, legacy, group: "lot_layout", kind, how: How::GameBuild(1_794_606_036) }
 }
 
+// What the one-object houses read of the title's model stores (shoponemodel.rs). None has a
+// script id, and the layout behind each was read in this build only: its own check of the
+// build's time stamp and image size stays.
+const fn one_model(name: &'static str, legacy: u32, kind: Kind) -> Entry {
+    Entry { name, legacy, group: "one_model", kind, how: How::GameBuild(1_794_606_036) }
+}
+
 // Optional live wardrobe. Verify the loaded function bytes again at the call site.
 const fn look(name: &'static str, legacy: u32) -> Entry {
     Entry { name, legacy, group: "wardrobe_visual", kind: Kind::Function, how: How::GameBuild(1_794_606_036) }
 }
 
+const fn same(a: &str, b: &str) -> bool {
+    let (a, b) = (a.as_bytes(), b.as_bytes());
+    if a.len() != b.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < a.len() {
+        if a[i] != b[i] {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
+const fn entry(name: &str) -> &'static Entry {
+    let mut i = 0;
+    while i < ENTRIES.len() {
+        if same(ENTRIES[i].name, name) {
+            return &ENTRIES[i];
+        }
+        i += 1;
+    }
+    panic!("no entry of this name in the table")
+}
+
+/// The key (RVA in build 1794606036) of the entry called `name`. In a
+/// constant, a name that is not in the table fails the compile.
+pub const fn key(name: &str) -> u32 {
+    entry(name).legacy
+}
+
+/// The script id of the native called `name`. In a constant, a name that
+/// is not a native of the table fails the compile.
+pub const fn native_id(name: &str) -> u64 {
+    match entry(name).how {
+        How::Native(id) => id,
+        _ => panic!("this entry is not a script native"),
+    }
+}
+
 pub static ENTRIES: &[Entry] = &[
-    native("SET_VEHICLE_STRONG", 0x4a949c0, "rescue", 0x36077fc254ceaaea),
-    native("SET_VEHICLE_TYRES_CAN_BURST", 0x4a94d40, "rescue", 0xcaef901a142f5b16),
+    native("OBJECT::_SET_OBJECT_SCALE", 0x4c17500, "pile_visual", 0xcc3e4b57b7ce42ab),
+    // Optional. Without it the lamps of a model shine as bright as real ones.
+    native("GRAPHICS::_SET_LIGHTS_INTENSITY_FOR_ENTITY", 0x3c155c0, "model_lamps", 0x53a80d1bf83f0785),
+    native("VEHICLE::SET_VEHICLE_STRONG", 0x4a949c0, "rescue", 0x36077fc254ceaaea),
+    native("VEHICLE::SET_VEHICLE_TYRES_CAN_BURST", 0x4a94d40, "rescue", 0xcaef901a142f5b16),
     // Optional. An unresolved shop operation disables checkout for that product.
-    native("VI_GIVE_ITEM_TO_PED_ASYNC", 0x4a87f20, "dealer", 0xf6b90b9a3b4f8493),
-    native("GET_MAX_AMMO", 0x4a842e0, "dealer", 0x85df36cc23e9edd3),
-    native("GET_PED_AMMO_BY_TYPE", 0x4a84f50, "dealer", 0xaa86b93ec62ddfce),
-    native("GET_PED_AMMO_TYPE_FROM_WEAPON", 0x4a84fb0, "dealer", 0xcd94608b80152c74),
-    native("HAS_PED_GOT_WEAPON", 0x4a881d0, "dealer", 0x770bd74372134fd0),
-    native("IS_PED_CARRYING_WEAPON", 0x4a892b0, "dealer", 0x2bd74aad0d65e791),
-    native("IS_WEAPON_VALID", 0x4a8ba90, "dealer", 0xa30ccb4c6c838ee9),
-    native("SET_PED_AMMO_BY_TYPE", 0x4a90910, "dealer", 0xee189281a02e1e0f),
+    native("WEAPON::_GIVE_WEAPON_TO_PED_WITH_OPTIONS", 0x4a87f20, "dealer", 0xf6b90b9a3b4f8493), // called VI_GIVE_ITEM_TO_PED_ASYNC here before
+    native("WEAPON::GET_MAX_AMMO", 0x4a842e0, "dealer", 0x85df36cc23e9edd3),
+    native("WEAPON::GET_PED_AMMO_BY_TYPE", 0x4a84f50, "dealer", 0xaa86b93ec62ddfce),
+    native("WEAPON::GET_PED_AMMO_TYPE_FROM_WEAPON", 0x4a84fb0, "dealer", 0xcd94608b80152c74),
+    native("WEAPON::HAS_PED_GOT_WEAPON", 0x4a881d0, "dealer", 0x770bd74372134fd0),
+    native("WEAPON::IS_PED_CARRYING_WEAPON", 0x4a892b0, "dealer", 0x2bd74aad0d65e791),
+    native("WEAPON::IS_WEAPON_VALID", 0x4a8ba90, "dealer", 0xa30ccb4c6c838ee9),
+    native("WEAPON::SET_PED_AMMO_BY_TYPE", 0x4a90910, "dealer", 0xee189281a02e1e0f),
     look("PED_RESOLVE", 0x526e340),
     look("LOOK_NEW_INV", 0x1ad8d40),
     Entry { name: "LOOK_COLLECTIONS", legacy: 0x78a34d0, group: "wardrobe_visual", kind: Kind::Global, how: How::GameBuild(1_794_606_036) },
-    native("_REMOVE_OUTFIT_COLLECTION_ITEM", 0x3e8f0b0, "wardrobe_visual", 0x015459341c6a1f83),
-    native("_GET_PERSCHAR_OUTFIT", 0x4bcdfe0, "wardrobe_visual", 0x8213fcac2369aa2b),
+    native("MISC::_REMOVE_OUTFIT_COLLECTION_ITEM", 0x3e8f0b0, "wardrobe_visual", 0x015459341c6a1f83),
+    native("PERSCHAR::_GET_PERSCHAR_OUTFIT", 0x4bcdfe0, "wardrobe_visual", 0x8213fcac2369aa2b),
     look("LOOK_ATTACH_PED", 0x1ad8a60),
     look("LOOK_FILL_ITEM", 0x2772770),
     look("OUTFIT_COLLECTION_REQUEST", 0x27993d0),
@@ -60,16 +114,16 @@ pub static ENTRIES: &[Entry] = &[
     look("LOOK_ON_FAILED_FREE", 0x2799220),
     look("LOOK_COPY4", 0x13b41f0),
     look("LOOK_DESTROY_NOP", 0x4380),
-    native("IS_META_PED_USING_COMPONENT", 0x3e8bf70, "wardrobe_visual", 0xb9548c32bd16dc09),
-    native("_IS_PED_WEARING_ITEM_IN_CATEGORY", 0x3e8c160, "wardrobe_visual", 0xef6490aa6c162bba),
-    native("_GET_EQUIPPED_OUTFIT_FOR_PED", 0x3e855a0, "wardrobe_visual", 0xc876053467457493),
+    native("PED::IS_META_PED_USING_COMPONENT", 0x3e8bf70, "wardrobe_visual", 0xb9548c32bd16dc09),
+    native("PED::_IS_PED_WEARING_ITEM_IN_CATEGORY", 0x3e8c160, "wardrobe_visual", 0xef6490aa6c162bba),
+    native("PED::_GET_EQUIPPED_OUTFIT_FOR_PED", 0x3e855a0, "wardrobe_visual", 0xc876053467457493),
     // Optional DLL compatibility with VISE. The complete call is checked
     // in the live image before use, including whether a tracer owns it.
     Entry { name: "PHONE_SCRIPT_EVENTS", legacy: 0x3de750b, group: "phone_shared", kind: Kind::PhoneDispatch, how: How::GameBuild(1_794_606_036) },
-    native("BRING_VEHICLE_TO_HALT", 0x4a7f340, "rides", 0x61cd95dfd9f4170f),
-    native("STOP_BRINGING_VEHICLE_TO_HALT", 0x4a958c0, "rides", 0x0225e7d183f9ccf4),
-    native("IS_VEHICLE_STOPPED_AT_TRAFFIC_LIGHTS", 0x4a8a900, "rides", 0xa6f8f9eadd35f464),
-    native("SET_VEHICLE_HANDBRAKE", 0x4a93540, "rides", 0x3b1668ef6e41ae51),
+    native("VEHICLE::BRING_VEHICLE_TO_HALT", 0x4a7f340, "rides", 0x61cd95dfd9f4170f),
+    native("VEHICLE::STOP_BRINGING_VEHICLE_TO_HALT", 0x4a958c0, "rides", 0x0225e7d183f9ccf4),
+    native("VEHICLE::IS_VEHICLE_STOPPED_AT_TRAFFIC_LIGHTS", 0x4a8a900, "rides", 0xa6f8f9eadd35f464),
+    native("VEHICLE::SET_VEHICLE_HANDBRAKE", 0x4a93540, "rides", 0x3b1668ef6e41ae51),
     lot("PLATE_DATA", 0x37d880, Kind::Function),
     lot("VEHICLE_OF_HANDLE", 0xd35050, Kind::Function),
     lot("PLATE_GET", 0x12941f0, Kind::Function),
@@ -79,426 +133,434 @@ pub static ENTRIES: &[Entry] = &[
     lot("SHADER_COMPONENT", 0x4ec8c40, Kind::Function),
     lot("VEHICLE_EXTENSION", 0x50da490, Kind::Function),
     lot("STATES", 0xa4b9c28, Kind::Global),
-    native("ABSOLVE_CRIMES", 0x3c040e0, "bribes", 0x86c2f731ea528e4d),
-    native("_ABSOLVE_PED_FROM_WITNESSES", 0x3c04150, "bribes", 0x18c604751d80ce34),
-    native("ABSOLVE_RECOGNITION", 0x3c041b0, "bribes", 0x765eeacc6cbcdd50),
-    native("DETACH_ENTITY", 0x3c071e0, "cruisedeck", 0x4071352c9b321629),
-    native("DRAW_LIGHT_WITH_RANGE", 0x3c07a90, "cruisedeck", 0xf206d80b2d261fb3),
-    native("GET_ENTITY_POPULATION_TYPE", 0x3c0a5a0, "yacht", 0x492847a4521d779d),
-    native("GET_ENTITY_SCRIPT", 0x3c0a820, "yacht", 0x5b4d4934a2e49b9e),
-    native("GET_ENTITY_SPEED_VECTOR", 0x3c0a880, "stretch", 0x95be623a0d24f67e),
-    native("GET_ENTITY_SPEED", 0x3c0a900, "yacht", 0x5acc207e04945aef),
-    native("GET_ENTITY_TYPE", 0x3c0a9e0, "rooms", 0x5b994b1f68096953),
-    native("_GET_PINNED_MAP_ENTITY", 0x3c0c030, "rooms", 0x447c2625b8ca1d5b),
-    native("ROUTE_POINT", 0x3c0c090, "bribes", 0xd60e129b40a3cd50),
-    native("ROUTE_POINTS", 0x3c0c0f0, "bribes", 0x5a9d873e78161eba),
-    native("IS_ENTITY_A_MISSION_ENTITY", 0x3c0d820, "yacht", 0xb24b442eec7e6f09),
-    native("IS_MAP_ENTITY_PINNED", 0x3c0ed20, "rooms", 0x6ab078f6e00bbe28),
-    native("PIN_CLOSEST_MAP_ENTITY", 0x3c0fa70, "rooms", 0x75b661ad90cf97da),
-    native("GET_ENTITY_BONE_INDEX_BY_NAME", 0x3c09b00, "gym_motion", 0x3893edb145357016),
-    native("GET_WORLD_POSITION_OF_ENTITY_BONE", 0x3c0ccf0, "gym_motion", 0xcb97e35a7d305af1),
-    native("SET_VEHICLE_AS_NO_LONGER_NEEDED", 0x3c13060, "lot", 0xbe729dc69d64058b),
-    native("SET_ENTITY_MAX_SPEED", 0x3c147f0, "cruise", 0x92685101d5f8b3bf),
-    native("ATTACH_CAM_TO_ENTITY", 0x3ccd8e0, "stretch", 0x904f5a6d023f2080),
-    native("_INITIATE_SCREEN_FADE_OUT", 0x3cd38f0, "home", 0xf9d89f596fc8a650),
-    native("POINT_CAM_AT_ENTITY", 0x3cd5560, "stretch", 0xf8b2c59e03d79819),
-    native("_REQUEST_DOOR_FLAGS", 0x3cd5ff0, "home_doors", 0x395269f19e3f424e),
-    native("_REVOKE_SCREEN_FADE_OUT", 0x3cd6350, "home", 0x4ceedcc24aa10604),
-    native("_SET_DOOR_OPEN_RATIO", 0x3cd6e50, "home_doors", 0xd86113579ec79365),
-    native("END_LAW_RESPONSE", 0x3e824f0, "bribes", 0x9016459c981ff906),
-    native("CLEAR_RECORD", 0x3e82fa0, "bribes", 0xde5e897c76041647),
-    native("DISCARD_CRIMES", 0x3e83c20, "bribes", 0x26c0fed09e467c98),
-    native("AIRPORT_DISPATCH", 0x3e84fa0, "airport", 0xebe3619beb718537),
-    native("AIRPORT_AREA", 0x4bd2410, "airport", 0xc5a271146d698cdf),
-    native("GET_FRAME_COUNT", 0x3e85700, "cruisedeck", 0x030eff3e882056a7),
-    native("GET_FRAME_TIME", 0x3e85740, "cruise_reads", 0xeb31c3c7a18dfdd6),
-    native("GET_GAME_TIMER", 0x3e85810, "cruisedeck", 0x582c0998b0981713),
-    native("INCIDENT_FOR_PED", 0x3e88160, "bribes", 0xc6083b9eaaa46238),
-    native("GET_WANTED_SCORE", 0x3e88620, "bribes", 0xb7e09b7422a029fe),
-    native("IS_PERSONAL", 0x3e8a6a0, "lot", 0xaac99dd4e228b5e),
-    native("IS_PED_A_COP", 0x3e8c080, "bribes", 0xcc532654bf7ae433),
-    native("ALL_IGNORE_CRIMES", 0x3e8fef0, "guards", 0xc1633965659d7dba),
-    native("SET_POLICE_IGNORE_PLAYER", 0x3e90ff0, "bribes", 0x3cdc5451252f7504),
-    native("_SET_DISABLE_PLAYER_WANTED_LEVEL", 0x3e91860, "bribes", 0xc6e004e4798b2ec7),
-    native("SUPPRESS_REPORTS", 0x3e92830, "guards", 0x69669a8b7d0ee1ed),
-    native("_ENABLE_DISPATCH_LAW_2", 0x3e92890, "guards", 0xb59b3dec8efbb72b),
-    native("CREATE_SCENARIO_POINT_HASH_ATTACHED_TO_ENTITY", 0x445d0d0, "probe", 0x658bf9b286b54ec8),
-    native("_DELETE_SCENARIO_POINT", 0x445d230, "probe", 0xb0a5fd7c7e6b7201),
-    native("CREATE_SCENARIO_POINT_HASH", 0x445d190, "rooms", 0xbe24a75e6b48ba31),
-    native("SCEN_ARRAY_FROM_ENTITY", 0x445ee50, "rooms", 0x100615d94fdc6aed),
-    native("GET_VEHICLE_NODE_PROPERTIES", 0x445f610, "bribes", 0x578efcbca05a775e),
-    native("DOES_SCENARIO_POINT_EXIST", 0x4461ef0, "rooms", 0x69186b2e7beb8a53),
-    native("SET_PED_SHOULD_PLAY_NORMAL_SCENARIO_EXIT", 0x44624f0, "home", 0xb0d524675c56d663),
-    native("STAT_ID_GET_INT", 0x4463de0, "fitness", 0x37fd10c1898043d5),
-    native("STAT_ID_SET_INT", 0x44640b0, "fitness", 0x6a19a1115b220a20),
-    native("_GET_WAYPOINT_COORDS", 0x44be440, "bribes", 0x3c0878c4d64cf2f8),
-    native("_GET_ITEM_INTERACTION_ENTITY_FROM_PED", 0x44beeb0, "stretch", 0x58eb2497fa5feff1),
-    native("GET_ITEM_INTERACTION_STATE", 0x44bef20, "stretch", 0x390a1492955c235d),
-    native("IS_PED_RUNNING_TASK_ITEM_INTERACTION", 0x44c08d0, "stretch", 0x742f4121381b7f0),
-    native("IS_PED_WALKING", 0x44c09c0, "stretch", 0xd464f8e521b3e7b4),
-    native("IS_WAYPOINT_ACTIVE", 0x44c0de0, "bribes", 0x3954a11bdfd4e440),
-    native("IS_PED_RUNNING", 0x44c1430, "stretch", 0xe890d75d3ad79003),
-    native("IS_PED_SPRINTING", 0x44c14b0, "stretch", 0xd3f03e97a81ba832),
-    native("SET_WAYPOINT", 0x44c3730, "bribes", 0x43d5f41aed047ff0),
-    native("TASK_GO_STRAIGHT_TO_COORD", 0x44c5be0, "rooms", 0xb0e190742894a84b),
-    native("TASK_GO_TO_COORD_ANY_MEANS", 0x44c5ef0, "rooms", 0x8705c177a43bb734),
-    native("TASK_HELI_MISSION", 0x44c6bb0, "rides", 0x785d414b252fd61e),
-    native("_TASK_VEHICLE_DRIVE_TO_COORD_2", 0x44c9090, "rides", 0x4efa25d0fef70fe),
-    native("TASK_VEHICLE_DRIVE_TO_COORD", 0x44c9120, "rides", 0x9a6288581d5d55d0),
-    native("VI_GET_PLAYER_CHARACTER_HASH", 0x4500a90, "fitness", 0x6bb683fc651cce47),
-    native("ALL_TAGS", 0x4a81be0, "bribes", 0x6701043b76f92249),
-    native("PREDEFINED_HASH", 0x4a85680, "bribes", 0x30781299d6c7dcaa),
-    native("CLASS_FROM_NAME", 0x4a86280, "bribes", 0x295d8be7a3545c70),
-    native("PETROL", 0x4a86fc0, "lotcopy", 0x9d3825ff88c2acf0),
-    native("IS_LAW_VEHICLE", 0x4a89010, "bribes", 0x1a222320871fded3),
-    native("IS_VEHICLE_SIREN_ON", 0x4a8a7e0, "bribes", 0x2bd8340a7e0612f6),
-    native("_SET_EMERGENCY_VEHICLE_SIREN_STATE", 0x4a8f360, "bribes", 0x23e82748bcee97b8),
-    native("SET_VEHICLE_DOORS_LOCKED", 0x4a92fe0, "bribes", 0xf8a2aa2669087595),
-    native("SET_VEHICLE_FORWARD_SPEED", 0x4a933c0, "yacht", 0x60ed09180606d50b),
-    native("SET_VEHICLE_HAS_MUTED_SIRENS", 0x4a93600, "bribes", 0xa8f21f3c1960bf50),
-    native("SET_VEHICLE_MAX_SPEED", 0x4a93d30, "cruise", 0xd264ee6c33562751),
-    native("SIREN", 0x4a94660, "bribes", 0xbf8db1700ae93dc1),
-    native("SPECIAL_LIGHTS", 0x4a94780, "bribes", 0x1b9107b9a2ddff65),
-    native("ADD_NAVMESH_REQUIRED_REGION", 0x4bc63b0, "rooms", 0x3c5403f730dec5a0),
-    native("ARE_ALL_NAVMESH_REGIONS_LOADED", 0x4bc6a80, "rooms", 0xe6b5c5157bea26a4),
-    native("GET_SAFE_COORD_FOR_PED", 0x4bce580, "rooms", 0x75be663549e37178),
-    native("IS_NAVMESH_LOADED_IN_AREA", 0x4bcfae0, "rooms", 0xc06f9d5a07ec3819),
-    native("GET_CONTROL_NORMAL", 0x4bca980, "cruise_reads", 0xacd84a9c13c36472),
-    native("IS_CONTROL_PRESSED", 0x4bcf600, "cruise_reads", 0x6a8da5b50c5de432),
-    native("IS_PED_A_PLAYER", 0x4bcfb50, "cruise", 0x73934974edacb3cb),
-    native("GET_CHAR_STAT", 0x4bf3c60, "fitness", 0x5bea2e0b99571f5a),
-    native("IS_PED_IN_VEHICLE", 0x4bf5fa0, "lot", 0xd86446245c11b5f8),
-    native("SET_CHAR_STAT", 0x4bf8730, "fitness", 0xc9441974e6fa0bd7),
-    native("SET_SIREN_WITH_NO_DRIVER", 0x4bf9430, "bribes", 0x4691430de010f97c),
-    native("CREATE_TEXT", 0x37589b0, "phone", 0x2383ce86e9d52467), // _0x2383CE86E9D52467
-    native("ATTACH_ENTITY_TO_ENTITY", 0x3c05b90, "yacht", 0x54f86920946442c7),
-    native("CREATE_MODEL_HIDE", 0x3c06bc0, "rooms", 0x04c3bbd9f967b74c),
-    native("DOES_ENTITY_EXIST", 0x3c07510, "rooms", 0xd1f0e9882bd42914),
-    native("FREEZE_ENTITY_POSITION", 0x3c08a00, "rooms", 0x294e68ab82610485),
-    native("GET_CARRIABLE_ENTITY_STATE", 0x3c08ec0, "rooms", 0x3c9102249e6ebdf6),
-    native("GET_ENTITY_COORDS", 0x3c09d00, "shop", 0x6c660bb25792a0f9),
-    native("GET_ENTITY_FORWARD_VECTOR", 0x3c09e60, "rooms", 0xa44f6468dbed263f),
-    native("GET_ENTITY_HEADING", 0x3c09ed0, "rooms", 0x91d0aaf83dcf226a),
-    native("GET_ENTITY_HEALTH", 0x3c09f50, "rooms", 0x158c3f087dc97878),
-    native("GET_ENTITY_MAX_HEALTH", 0x3c0a3e0, "guards", 0x92e8f3c3ea28a89f),
-    native("GET_ENTITY_MODEL", 0x3c0a460, "rooms", 0x6def2c9a2589560c),
-    native("GET_ENTITY_ROTATION", 0x3c0a7b0, "yacht", 0x3cd34b701f635079),
-    native("GET_ENTITY_UPRIGHT_VALUE", 0x3c0aa40, "yacht", 0xae9f3c41a9c67419),
-    native("IS_ENTITY_ATTACHED", 0x3c0dc90, "yacht", 0x40a63f48119529c5),
-    native("_IS_ENTITY_FULLY_LOOTED", 0x3c0de70, "rooms", 0xfd17a8a9721be166),
-    native("IS_ENTITY_IN_AIR", 0x3c0ded0, "stretch", 0xb68dff497791c813),
-    native("IS_ENTITY_IN_WATER", 0x3c0e0a0, "yacht", 0x53bb98dc221a3eda),
-    native("REMOVE_MODEL_HIDE", 0x3c11140, "rooms", 0x8909dec5c0c7567a),
-    native("SET_ENTITY_AS_MISSION_ENTITY", 0x3c12f00, "rooms", 0xf7d1a79123e63d77),
-    native("SET_PED_AS_NO_LONGER_NEEDED", 0x3c12f70, "guards", 0xc9ab631cda6a22bd),
-    native("SET_ENTITY_COORDS_NO_OFFSET", 0x3c136d0, "rooms", 0x53e25c7adc65ccae),
-    native("SET_ENTITY_COORDS", 0x3c13760, "entry", 0xf9f5fd94f97bc258),
-    native("_SET_ENTITY_FULLY_LOOTED", 0x3c13a60, "rooms", 0x700167729430a0c2),
-    native("SET_ENTITY_HEADING", 0x3c13b80, "entry", 0xba3b9ae430d463f9),
-    native("SET_ENTITY_HEALTH", 0x3c13be0, "empire", 0x742054ea53d89812),
-    native("SET_ENTITY_INVINCIBLE", 0x3c14370, "photos", 0x3bd903475a3c78c9),
-    native("SET_ENTITY_MAX_HEALTH", 0x3c14790, "guards", 0x7a68274ae9918309),
-    native("SET_ENTITY_ROTATION", 0x3c14d00, "photos", 0x0121bbe16337ceb2),
-    native("SET_ENTITY_VELOCITY", 0x3c14f10, "stretch", 0x91692e90e3664484),
-    native("SET_ENTITY_VISIBLE", 0x3c14f80, "rooms", 0x37b27ed0e86b4b03),
-    native("ADD_TO_CLOCK_TIME", 0x3ccd6d0, "clock", 0x88fe2cc95483dae3),
-    native("CREATE_CAMERA", 0x3ccfe80, "photos", 0x15b993b9a8320786),
-    native("_CUT_GAMEPLAY_CAM_TO_RELATIVE_HEADING_AND_PITCH", 0x3cd0020, "rooms", 0x19a22eb794602c16),
-    native("DESTROY_CAM", 0x3cd00e0, "photos", 0x2802aebab1981f49),
-    native("GET_CLOCK_DAY_OF_MONTH", 0x3cd0d70, "clock", 0x3abb7f5a20d02869),
-    native("GET_CLOCK_HOURS", 0x3cd0e10, "clock", 0x3d4e6e6637d30df7),
-    native("GET_CLOCK_MINUTES", 0x3cd0e60, "clock", 0x47dc2440b1e9ddce),
-    native("GET_GAMEPLAY_CAM_COORD", 0x3cd1e40, "cruise_reads", 0xf467a691a6acdfdf),
-    native("GET_GAMEPLAY_CAM_RELATIVE_HEADING", 0x3cd1f00, "cruise_reads", 0xfb7667553b540ac9),
-    native("GET_GAMEPLAY_CAM_ROT", 0x3cd1fc0, "rooms", 0xa7d6a859fdad2d4a),
-    native("GET_MILLISECONDS_PER_GAME_MINUTE", 0x3cd24f0, "clock", 0x9afe13ad1b3472ed),
-    native("VI_GET_CLOCK_EPOCH_SECONDS", 0x3cd3220, "clock", 0xed1bc94d87027417),
-    native("IS_PED_IN_COMBAT", 0x3cd46a0, "rooms", 0x9959d871b7a60e03),
-    native("IS_SCREEN_FADED_OUT", 0x3cd4910, "guards", 0x20d007b80ab8d37f),
-    native("PAUSE_CLOCK", 0x3cd53c0, "photos", 0x6d40c881b2e5a6f3),
-    native("POINT_CAM_AT_COORD", 0x3cd5500, "photos", 0xe3c5bf3d6b74c6cb),
-    native("RENDER_SCRIPT_CAMS", 0x3cd5ee0, "photos", 0x1b6bd1b0ccd7ee98),
-    native("SET_CAM_ACTIVE", 0x3cd64a0, "photos", 0x9ec7ff3778d6a435),
-    native("SET_CAM_COORD", 0x3cd6540, "photos", 0x611b6219061182be),
-    native("SET_CAM_FOV", 0x3cd6640, "photos", 0x77262bd6d89991a6),
-    native("SET_CLOCK_TIME", 0x3cd69a0, "photos", 0x04d21127c5ad3a60),
-    native("_SET_PED_ACCURACY_PROFILE", 0x3cd78c0, "pandamed", 0x9b68cbaf97fbc591),
-    native("SET_PED_COMBAT_ABILITY", 0x3cd79c0, "guards", 0xc94d0257389dd3f2),
-    native("SET_PED_COMBAT_ATTRIBUTES", 0x3cd7a40, "guards", 0xf86a1fe660886b8c),
-    native("ACTIVATE_INTERIOR_ENTITY_SET", 0x3e82440, "rooms", 0xee3128c6e8b2f554),
-    native("CLEAR_AREA", 0x3e82f40, "rooms", 0x15882a4ec477d569),
-    native("CLEAR_PLAYER_WANTED_LEVEL", 0x3e83400, "photos", 0x6d738559b1b46693),
-    native("GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD", 0x3e85910, "entry", 0x9ce61954d5d63565),
-    native("GET_INTERIOR_AT_COORDS", 0x3e85d40, "entry", 0xa3b96f8f322c9361),
-    native("GET_INTERIOR_FROM_ENTITY", 0x3e85e00, "entry", 0xa89b909e4be89767),
-    native("GET_INTERIOR_LOCATION_AND_NAMEHASH", 0x3e85eb0, "rooms", 0xc3d4fd797bae1782),
-    native("GET_MAX_WANTED_LEVEL", 0x3e86760, "photos", 0x1d4867b52fb3052e),
-    native("GET_MODEL_DIMENSIONS", 0x3e867b0, "photos", 0x2fab58182347222a),
-    native("_GET_STATUS_OF_SAVEGAME_OPERATION", 0x3e87d00, "rooms", 0x086ac7eae4f9a5d4),
-    native("GET_PLAYER_WANTED_LEVEL", 0x3e885a0, "empire", 0xf6740262543acd06),
-    native("ADD_REQUEST", 0x3e89820, "shop", 0xfe42d314ae5bfd32), // _0xFE42D314AE5BFD32
-    native("_INVENTORY_EQUIP_ITEM_WITH_GUID", 0x3e89dc0, "wardrobe", 0x7ad89f2f8cbcee1d),
-    native("REQUEST_OUTCOME", 0x3e89f60, "shop", 0xb16211843394cbcf), // _0xB16211843394CBCF
-    native("INVENTORY_GET_GUID_FROM_ITEMID", 0x3e8a200, "shop", 0xe7a37576779202c1),
-    native("_INVENTORY_GET_INVENTORY_ID_FROM_PED", 0x3e8a2d0, "shop", 0x5c09919cec2dcb5d),
-    native("_INVENTORY_GET_INVENTORY_ITEM_CHILD", 0x3e8a3f0, "shop", 0xd4c7c4bb3265b7a0),
-    native("INVENTORY_GET_INVENTORY_ITEM", 0x3e8a4b0, "shop", 0x3b546f7668ff1710),
-    native("_INVENTORY_GET_FULL_INVENTORY_ITEM_DATA", 0x3e8a5d0, "shop", 0x4fc0409efda5e4e0),
-    native("_INVENTORY_GET_INVENTORY_ITEM_COUNT_WITH_ITEMID", 0x3e8a820, "shop", 0x0368842118780fa2),
-    native("MOVE_REQUEST", 0x3e8afa0, "shop", 0x6b17f62d4aaf7658), // _0x6B17F62D4AAF7658
-    native("EQUIP_REQUEST", 0x3e8b790, "shop", 0x14cf9c31606769b5), // _0x14CF9C31606769B5
-    native("REMOVE_REQUEST", 0x3e8b8b0, "shop", 0x57630a15eaaa0ac4), // _0x57630A15EAAA0AC4
-    native("IS_PLAYER_BEING_ARRESTED", 0x3e8bb00, "empire", 0x9c3a7c8b37e7c516),
-    native("IS_INTERIOR_READY", 0x3e8bdf0, "entry", 0x2ba240376bea9f2d),
-    native("IS_VALID_INTERIOR", 0x3e8c660, "goto", 0xa6086093fe83e4ce),
-    native("ITEMDATABASE_FILLOUT_ITEM_INFO", 0x3e8cf10, "shop", 0x4023ec4d016f5443),
-    native("_ITEMDATABASE_GET_ACQUIRE_COST", 0x3e8cfd0, "shop", 0x985da88a988d57c3),
-    native("_ITEMDATABASE_GET_ACQUIRE_COSTS_COUNT", 0x3e8d040, "shop", 0x6d2fbebbfe02252c),
-    native("_GET_DEFAULT_ITEM_SLOT_INFO", 0x3e8d4c0, "probe", 0xa827e8bd9bad4e2c),
-    native("_ITEMDATABASE_GET_FITS_SLOT_COUNT", 0x3e8d520, "shop", 0x403064b9d68f2e29),
-    native("_ITEMDATABASE_GET_FITS_SLOT_INFO", 0x3e8d580, "shop", 0x9312ad9e88def3eb),
-    native("_ITEMDATABASE_GET_HAS_SLOT_COUNT", 0x3e8d5e0, "shop", 0xa86288efbb6eaf97),
-    native("_ITEMDATABASE_GET_HAS_SLOT_INFO", 0x3e8d640, "shop", 0x817c893075642f24),
-    native("_GET_ITEM_SLOT_MAX_COUNT", 0x3e8d940, "probe", 0x1d895ab517f1af41),
-    native("_ITEMDATABASE_LOCALIZATION_GET_NUM_LABEL_TYPES", 0x3e8e100, "names", 0x76efb79531395be1),
-    native("_ITEMDATABASE_LOCALIZATION_GET_NUM_VALUES", 0x3e8e160, "names", 0x5ec11515b677a27d),
-    native("_ITEMDATABASE_LOCALIZATION_GET_TYPE", 0x3e8e1c0, "names", 0x2ff8c2b53540a2be),
-    native("_ITEMDATABASE_LOCALIZATION_GET_VALUE", 0x3e8e220, "names", 0x23129158651a9ef0),
-    native("PIN_INTERIOR_IN_MEMORY", 0x3e8e980, "entry", 0x4097fe9742c2cc15),
-    native("_QUEUE_SAVEGAME_OPERATION", 0x3e8eb30, "rooms", 0x25b9a814d864f969),
-    native("_SET_CAN_LAW_ARREST_PED", 0x3e901c0, "rescue", 0x3f4d07d3293f5738),
-    native("_SET_ITEM_FOR_ENTITY", 0x3e90980, "lot", 0x9b10d2f10dc7c11e),
-    native("SET_MAX_WANTED_LEVEL", 0x3e90b70, "photos", 0x11dc91e6d75b42d3),
-    native("VI_RAISE_PLAYER_WANTED_LEVEL", 0x3e91db0, "empire", 0x88c97e5e37d82c5f),
-    native("SET_WEATHER_TYPE", 0x3e920d0, "photos", 0x01f6a4a5a6e8b0e5),
-    native("UNPIN_INTERIOR", 0x3e92fc0, "entry", 0x7eb09faaf802e5f4),
-    native("DEACTIVATE_INTERIOR_ENTITY_SET", 0x3e93140, "rooms", 0xf85ae000cc47e5d3),
-    native("IS_INTERIOR_ENTITY_SET_ACTIVE", 0x3e93510, "rooms", 0xeda0a7bdcd7ef35d),
-    native("CLEAR_FOCUS", 0x445c750, "photos", 0x1b6c104179335083),
-    native("GET_CLOSEST_VEHICLE_NODE_WITH_HEADING", 0x445dbe0, "lot", 0x34dbccabdc3002b3),
-    native("GET_HASH_OF_THIS_SCRIPT_NAME", 0x445e0b0, "map", 0xa3d9b69f43d36d80),
-    native("_GET_SCENARIO_POINT_HEADING", 0x445efb0, "probe", 0xb4557a3c46c158e7),
-    native("_GET_SCENARIO_POINT_ENTITY", 0x445f020, "probe", 0x1682c3978b98e9a1),
-    native("_GET_SCENARIO_POINT_PED_IS_USING", 0x445f080, "probe", 0x90adca6520866cca),
-    native("GET_SCENARIO_POINTS_IN_AREA", 0x445f170, "rooms", 0x1421e34acba13c48),
-    native("_GET_SCENARIO_POINT_TYPE_PED_IS_USING", 0x445f1e0, "probe", 0xaa78625dd2fa8e44),
-    native("_GET_SCENARIO_POINT_TYPE", 0x445f260, "probe", 0x5197855056dbaf4a),
-    native("GET_SHAPE_TEST_RESULT", 0x445f390, "rooms", 0xaef704e212175383),
-    native("IS_LOAD_SCENE_LOADED", 0x445fa60, "rooms", 0xa3f8f868f6f608e4),
-    native("IS_PED_ACTIVE_IN_SCENARIO", 0x445fab0, "probe", 0x7d37d33c55eca06b),
-    native("IS_PED_USING_ANY_SCENARIO", 0x445fc30, "rooms", 0x7f07aebca854b5cf),
-    native("IS_PLAYER_SWITCH_IN_PROGRESS", 0x445fe00, "guards", 0xad6886e212df34e0),
-    native("IS_MODEL_A_PED", 0x44604e0, "guards", 0x292e82253c0f6216),
-    native("_IS_MODEL_AN_OBJECT", 0x44605a0, "rooms", 0xf3059961d8b11e46),
-    native("SET_MODEL_AS_NO_LONGER_NEEDED", 0x4460770, "lot", 0xd742b065b5269106),
-    native("NEW_LOAD_SCENE_START_SPHERE", 0x4460840, "rooms", 0x40d0e830aec0755a),
-    native("NEW_LOAD_SCENE_STOP", 0x44608b0, "rooms", 0x63c1863ca574fee6),
-    native("VI_REQUEST_MODEL_ASYNC", 0x4461000, "rooms", 0x8d3bf9249a7145ee),
-    native("REQUEST_MODEL", 0x4461060, "lot", 0x9db903cf05d701c5),
-    native("_GET_SCENARIO_POINT_COORDS", 0x4461e80, "probe", 0xde9f8fd657bad22c),
-    native("START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE", 0x4462e00, "rooms", 0x5ce1aa79c886f927),
-    native("GET_ID_OF_THIS_THREAD", 0x4468ff0, "map", 0x9410969faaada3cb),
-    native("HAS_MODEL_LOADED", 0x44695e0, "photos", 0x622a2e49ed7c4747),
-    native("IS_IPL_ACTIVE_HASH", 0x44698f0, "rooms", 0xef42c48328864646),
-    native("IS_MODEL_IN_CDIMAGE", 0x44699e0, "rooms", 0x8e930071290c4928),
-    native("IS_THREAD_ACTIVE", 0x4469a40, "rooms", 0x27059be8b91651c9),
-    native("REMOVE_IPL", 0x4469d40, "rooms", 0x4bfeb469a5c1a308),
-    native("GET_ENTITY_COLLISION_DISABLED", 0x3c09ca0, "shipbounds", 0xf0ba562555d0522c),
-    native("SET_ENTITY_COLLISION", 0x3c134d0, "shipbounds", 0xf6bac47309907df6),
-    native("GET_INTERIOR_FROM_COLLISION", 0x3e93280, "shipbounds", 0xde705969afab2e5a),
-    native("IS_COLLISION_MARKED_OUTSIDE", 0x3e934b0, "shipbounds", 0xae81da4d0d6ec694),
-    native("HAS_COLLISION_FOR_MODEL_LOADED", 0x4469580, "shipbounds", 0xaf22f749c8dec91c),
-    native("REQUEST_COLLISION_FOR_MODEL", 0x4469ee0, "shipbounds", 0x8c866061fc2240d2),
-    native("REQUEST_COLLISION_AT_COORD", 0x4469e80, "entry", 0x9d5fcc36f5c8df0e),
-    native("REQUEST_IPL_HASH", 0x4469f30, "rooms", 0x85651925a68983a5),
-    native("SET_FOCUS_POS_AND_VEL", 0x446a220, "photos", 0x99babf1dda091077),
-    native("BLIP_ADD_FOR_COORDS", 0x44bbfe0, "map", 0x09692ffdaab262ac),
-    native("BLIP_ADD_MODIFIER", 0x44bc2f0, "map_range", 0x40e921d099d2c9b5),
-    native("BLIP_REMOVE_MODIFIER", 0x44bc550, "map_range", 0xc2873e904fa62842),
-    native("_SET_BLIP_LABEL_KEY", 0x44bc690, "map", 0xddbb343e2839e45e),
-    native("NAME_BLIP", 0x44bc6e0, "hud", 0x6d506409f43f5177), // _0x6D506409F43F5177
-    native("_UILOG_CLEAR_CACHED_OBJECTIVE", 0x44bc7a0, "hud", 0xd884be07200f2be8),
-    native("CAN_START_ITEM_INTERACTION", 0x44bcd60, "probe", 0x09d93418d2e643b2),
-    native("CLEAR_PED_TASKS_IMMEDIATELY", 0x44bd5c0, "rooms", 0x834cdf67555cb075),
-    native("CLEAR_PED_TASKS", 0x44bd630, "guards", 0xe9500d321e10c3ed),
-    native("CUFF_PED", 0x44bd9e0, "probe", 0x69182e8b867efc85),
-    native("_GET_AVAILABLE_ITEM_INTERACTION", 0x44be4f0, "probe", 0x3675fb4db9b0380f),
-    native("GET_IS_CARRIABLE_ENTITY", 0x44be8f0, "rooms", 0xbc363069f33018d4),
-    native("IS_PED_BEING_ARRESTED", 0x44c0500, "empire", 0xba0129776f5f60c5),
-    native("IS_PED_CUFFED", 0x44c05e0, "empire", 0x436ef97a8b1aa64c),
-    native("_LOAD_PED_ITEM_INTERACTION", 0x44c10f0, "probe", 0x5d521227fb0fd2b6),
-    native("MAKE_OBJECT_NOT_CARRIABLE", 0x44c11c0, "rooms", 0xd6f67cb29840312d),
-    native("REMOVE_BLIP", 0x44c2080, "map", 0xb8555ab50d3c3625),
-    native("SET_BLIP_COORDS", 0x44c28c0, "map_pickup", 0x1dc2b631b0098b0a),
-    native("SET_BLIP_SPRITE", 0x44c29c0, "map", 0xf812ada38b08b2cd),
-    native("_START_ITEM_INTERACTION", 0x44c40d0, "probe", 0xaba16e88ddc31078),
-    native("TASK_COMBAT_PED", 0x44c4990, "guards", 0xf8453b7b0e991b7b),
-    native("TASK_FOLLOW_TO_OFFSET_OF_ENTITY", 0x44c58a0, "guards", 0xca847381cfb51bd1),
-    native("TASK_HANDS_UP", 0x44c6a30, "probe", 0x865806ef0d154ce6),
-    native("TASK_LEAVE_ANY_VEHICLE", 0x44c7440, "guards", 0xc090ddb8afb2ab20),
-    native("TASK_STAND_STILL", 0x44c84e0, "yacht", 0x126ce6a66e641ec1),
-    native("TASK_START_SCENARIO_AT_POSITION", 0x44c8540, "probe", 0xcb50c32eb2e09e03),
-    native("TASK_START_SCENARIO_IN_PLACE_HASH", 0x44c85f0, "probe", 0xedd6eab0adb4abc9),
-    native("TASK_TURN_PED_TO_FACE_COORD", 0x44c8780, "rooms", 0xf53c7a8ee2256cf5),
-    native("TASK_USE_NEAREST_SCENARIO_TO_COORD", 0x44c8ad0, "rooms", 0x9991d4f1cdd40215),
-    native("TASK_USE_SCENARIO_POINT", 0x44c8b70, "probe", 0xb4957de3332519cd),
-    native("TASK_WANDER_STANDARD", 0x44ca780, "guards", 0xd8b095e444631f88),
-    native("_UNLOCK_IS_LOOTABLE", 0x44cb750, "shop", 0xf99faf219940e681),
-    native("_UNLOCK_IS_NEW", 0x44cb7b0, "shop", 0x855b62159bbe9945),
-    native("UNLOCK_BIT8", 0x44cb810, "shop", 0xf79734d90e203bc7), // _0xF79734D90E203BC7
-    native("UNLOCK_IS_UNLOCKED", 0x44cb870, "shop", 0x49fbf18a3b499f38),
-    native("_0xA690DB2A8556E584", 0x44cb8d0, "shop", 0xa690db2a8556e584),
-    native("UNLOCK_IS_VISIBLE", 0x44cb930, "shop", 0x8a50f6947a775eb4),
-    native("GET_BLIP_FROM_ENTITY", 0x44cc350, "map_pickup", 0x4292902f92d3be57),
-    native("GRID_CLEARED", 0x44cc860, "phone", 0xe8f92156d811aa3f), // _0xE8F92156D811AA3F
-    native("EVENTS_UI_PEEK_MESSAGE", 0x44ccba0, "shop", 0x0d8086c86fdc8efc),
-    native("_UILOG_PRINT_CACHED_OBJECTIVE", 0x44ccca0, "hud", 0x2138e9ff1666faad),
-    native("OPEN_SCREEN", 0x44ccee0, "phone", 0xa6f162820ac173a1), // _0xA6F162820AC173A1
-    native("_SHOW_OBJECTIVE_TEXT", 0x44cd4f0, "hud", 0xbb8c275af34a2e1e),
-    native("TEXT_DE0", 0x44cd910, "hud", 0x42e150ea5a2efdd7), // _0x42E150EA5A2EFDD7
-    native("TEXT_330", 0x44ce240, "hud", 0x839e2ce34f6e837d), // _0x839E2CE34F6E837D
-    native("CLOSE_VIEW", 0x44ce460, "phone", 0x74ec2c525d399f5c), // _0x74EC2C525D399F5C
-    native("_ADD_INTERACTION_PROMPT_FLAG", 0x44fbf20, "hud", 0xcd4eda6803090afb),
-    native("_ADD_INTERACTION_ACTION_FLAG", 0x44fbf70, "hud", 0x48226a6b6c29437c),
-    native("_GET_INTERACTION_ACTION_ID", 0x44fbfc0, "hud", 0xa484b343073abc02),
-    native("_GET_LOCAL_PLAYER_TARGET_OF_ITEM_INTERACTION", 0x44ffea0, "probe", 0xbd8101c828aa9fe6),
-    native("FIND_INTERACTION_ACTION_BY_INPUT", 0x4500eb0, "probe", 0xe6beecfbd2fd1986),
-    native("PROGRESS", 0x4501100, "hud", 0xbf38fe57eee3bfbe), // _0xBF38FE57EEE3BFBE
-    native("GET_PLAYER_INTERACTION_TARGET_ENTITY", 0x4501370, "rooms", 0x3cd0db1ec11e0857),
-    native("GET_PLAYERS_LAST_VEHICLE", 0x4501530, "probe", 0xf4f4e615d069188d),
-    native("PLAYER_PED_ID", 0x4504480, "shop", 0x6471f11ff69d8a77),
-    native("_CREATE_INTERACTION_PROMPT_WITH_PARAMS", 0x4504d60, "hud", 0xd3cf049d2b06083d),
-    native("CREATE_PROMPT", 0x4504dd0, "hud", 0x4c941fa2c85614fe), // _0x4C941FA2C85614FE
-    native("ADD_INTERACTION_ACTION_LISTENER", 0x4504ea0, "probe", 0x19fd7c058006b8cd),
-    native("PROMPT_SETTING", 0x4507350, "hud", 0x476d759f624bd885), // _0x476D759F624BD885
-    native("_SET_INTERACTION_ACTION_TEXT", 0x45077b0, "hud", 0xda932caee92f54fb),
-    native("SET_INTERACTION_ACTION_LABEL", 0x4507870, "probe", 0x6377bda09140ef83),
-    native("_REMOVE_INTERACTION_PROMPT", 0x450a780, "hud", 0xd00bbc05ba38c563),
-    native("_ADD_MOD_ITEM_TO_VEHICLE", 0x4a7e390, "lot", 0xf8d9720ab9633c40),
-    native("_ADD_VEHICLE_TO_STORED_STATES", 0x4a7e690, "lot", 0xb06b500dcd937238),
-    native("_APPLY_VEHICLE_PRESET_BY_HASH", 0x4a7e950, "lot", 0x6641a3e95c5a9bcf),
-    native("VI_CREATE_VEHICLE_ASYNC", 0x4a80260, "shop", 0xe964952958def7b3),
-    native("DELETE_VEHICLE", 0x4a80530, "photos", 0x73b58f071df56f62),
-    native("GET_BEST_PED_WEAPON", 0x4a821a0, "guards", 0x7477751d7b7c1671),
-    native("GET_CLOSEST_VEHICLE", 0x4a824c0, "hud", 0xc9bae7e4ad0ba2fc),
-    native("GET_CONVERTIBLE_ROOF_STATE", 0x4a82590, "lot", 0xb0fd0b996326ba85),
-    native("_GET_CURRENT_MOD_ITEM_IN_SLOT_ON_VEHICLE", 0x4a82780, "lot", 0x5f92584040affa8b),
-    native("_GET_INTERIOR_DIRT_LEVEL", 0x4a83710, "lot", 0x5f025cb9fdeb6d7d),
-    native("_GET_LIGHTS_STATE", 0x4a83f70, "lot", 0x67ab7a0838693a63),
-    native("GET_VEHICLE_MAX_NUMBER_OF_PASSENGERS", 0x4a84370, "guards", 0xea19d1f9563aa0e3),
-    native("_GET_MOD_ITEM_LINKED_ITEMS", 0x4a843d0, "lot", 0x59d18972bbe09530),
-    native("_GET_MOD_ITEMS_FOR_SLOT", 0x4a84430, "lot", 0x0e0fd900737c79f8),
-    native("_GET_MOD_ITEMS_IN_SLOT_ON_VEHICLE", 0x4a84490, "lot", 0xe51d7285c47a12d1),
-    native("_GET_MOD_ITEMS_ON_VEHICLE", 0x4a844f0, "lot", 0xa94b764bc661fd57),
-    native("_GET_MOD_KIT_ITEMS", 0x4a84550, "lot", 0x16622dea083f0d14),
-    native("_GET_MOD_SLOTS_FOR_VEHICLE", 0x4a845c0, "lot", 0x2e5604c482904422),
-    native("_GET_MUD_LEVEL", 0x4a849e0, "lot", 0x0a701377e82b5cf3),
-    native("GET_PED_IN_VEHICLE_SEAT", 0x4a85110, "yacht", 0x8f49ac9944bf22dd),
-    native("_GET_POSSIBLE_PRESETS_FOR_VEHICLE", 0x4a85620, "lot", 0xc16c62d9131b10a7),
-    native("_GET_PED_CURRENT_HELD_WEAPON", 0x4a85c40, "guards", 0xa8fed2547bda3a0f),
-    native("GET_VEHICLE_BODY_HEALTH", 0x4a86150, "lot", 0x81cc3e91bdeec47a),
-    native("_GET_VEHICLE_CHILD_MOD_ITEMS", 0x4a86220, "lot", 0xa10b60b3b7652e54),
-    native("GET_VEHICLE_DIRT_LEVEL", 0x4a863a0, "lot", 0x08dec77710f86aaa),
-    native("PHONE_LIST", 0x4a86960, "shop", 0x9226881282a84ea0), // _0x9226881282A84EA0
-    native("_GET_VEHICLE_MOD_ITEM_SLOT", 0x4a86c40, "lot", 0xac7e989ca0303b7a),
-    native("GET_VEHICLE_PLATE_TYPE", 0x4a87090, "lot", 0x326d86ce4371b078),
-    native("_GET_VEHICLE_WINDOW_TINT", 0x4a87500, "lot", 0x7b4f18b61ef608ec),
-    native("GET_WATER_HEIGHT", 0x4a879a0, "photos", 0xd77ec09603574dc0),
-    native("_GIVE_WEAPON_COLLECTION_TO_PED", 0x4a87ea0, "guards", 0x338da2fb7665fb50),
-    native("IS_PED_ARMED", 0x4a89230, "guards", 0xf5c1568e3496f097),
-    native("IS_THIS_MODEL_A_BOAT", 0x4a897e0, "shop", 0xa48bc4ea86630383),
-    native("IS_HELI", 0x4a898a0, "shop", 0x6241eb3f464a92e9), // _0x6241EB3F464A92E9
-    native("IS_PLANE", 0x4a89900, "shop", 0xb9874e62fb539c94), // _0xB9874E62FB539C94
-    native("IS_VEHICLE_A_CONVERTIBLE", 0x4a89c00, "lot", 0x4393c2f18484220c),
-    native("IS_VEHICLE_EXTRA_TURNED_ON", 0x4a8a040, "lot", 0xdae82bae3137eebd),
-    native("IS_VEHICLE_SEAT_FREE", 0x4a8a720, "guards", 0x355b131b1fad3e4e),
-    native("IS_VEHICLE_STOLEN", 0x4a8a8a0, "vehicle_registration", 0x14e9193cddcca2cf),
-    native("IS_VEHICLE_TYRE_BURST", 0x4a8aaf0, "lot", 0x0522993d57192214),
-    native("IS_WEAPON_PISTOL", 0x4a8b550, "guards", 0xce1125492239b0a1),
-    native("IS_WEAPON_RIFLE", 0x4a8b670, "guards", 0x81403bdff57dce84),
-    native("IS_WEAPON_SHOTGUN", 0x4a8b790, "guards", 0xb1316a2a38ac79e8),
-    native("_REMOVE_MOD_ITEM_FROM_VEHICLE", 0x4a8cf40, "lot", 0xbaf45734dd937c4e),
-    native("SET_BOAT_ANCHOR", 0x4a8e620, "yacht", 0xfa46d9a65154fbb0),
-    native("SET_BOAT_LOW_LOD_ANCHOR_DISTANCE", 0x4a8e740, "cruise_anchor", 0xaaf295601cd9eacd),
-    native("HAS_ENTITY_COLLIDED_WITH_ANYTHING", 0x3c0d360, "cruise_anchor", 0x38b06f0020e78ae1),
-    native("SET_VEHICLE_LOD_MULTIPLIER", 0x4a93cd0, "cruise_anchor", 0x615133f0a0a1d4e4),
-    native("ACTIVATE_PHYSICS", 0x44fbb70, "cruise_anchor", 0x0f1df8cf8efcee52),
-    native("SET_CURRENT_PED_WEAPON", 0x4a8eca0, "guards", 0xab6883f352096d4d),
-    native("_SET_INTERIOR_DIRT_LEVEL", 0x4a90070, "lot", 0x5575cdeb38c8b5a0),
-    native("_SET_LIGHTS_STATE", 0x4a90310, "lot", 0x322dbcf7d628e999),
-    native("_SET_MUD_LEVEL_FOR_VEHICLE", 0x4a906d0, "lot", 0x9b34cd75b2ea1b68),
-    native("SET_PARKED_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME", 0x4a908c0, "photos", 0xc729e2b501205689),
-    native("_SET_PETROL_LEVEL_FRACTION", 0x4a90d90, "lot", 0x27af2b2cb362ac7b),
-    native("SET_RANDOM_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME", 0x4a90fd0, "photos", 0x6f1e15f3e06e2bbb),
-    native("SET_VEHICLE_BODY_HEALTH", 0x4a91fd0, "lot", 0x0d73985faa33551b),
-    native("SET_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME", 0x4a92990, "photos", 0x03d84ecc9f9c8b14),
-    native("SET_VEHICLE_DIRT_LEVEL", 0x4a92aa0, "photos", 0x116ea2f58a73cb9f),
-    native("SET_VEHICLE_DOOR_BROKEN", 0x4a92bc0, "lot", 0x5e39287f699930df),
-    native("SET_VEHICLE_ENGINE_ON", 0x4a93160, "lot", 0x3465d18749b305eb),
-    native("SET_VEHICLE_HAS_BEEN_OWNED_BY_PLAYER", 0x4a935a0, "vehicle_registration", 0x12c6863a44a5c057),
-    native("SET_VEHICLE_IS_STOLEN", 0x4a93af0, "vehicle_registration", 0x200da36593cd037e),
-    native("SET_VEHICLE_ON_GROUND_PROPERLY", 0x4a94020, "probe", 0xfe1f80ad8d9cccda),
-    native("SET_VEHICLE_TYRE_BURST", 0x4a94c70, "lot", 0x7ebef0d1e7e88c8d),
-    native("SMASH_VEHICLE_WINDOW", 0x4a95660, "lot", 0x6e20d1c36cf323ae),
-    native("_0xCB3636BCC4F7AAC1", 0x4bc6fa0, "guards", 0xcb3636bcc4f7aac1),
-    native("CLEAR_PED_BLOOD_DAMAGE", 0x4bc7ca0, "rooms", 0x5a5ba7e8701dd98a),
-    native("CLEAR_PED_ENV_DIRT", 0x4bc7e70, "rooms", 0x597bad5a9a7a26aa),
-    native("CLEAR_PED_WETNESS", 0x4bc8650, "rooms", 0x255bc181638df889),
-    native("CREATE_GROUP", 0x4bc8c20, "guards", 0xf011e5c26fc8f141),
-    native("VI_CREATE_PED_FROM_MODEL_ASYNC", 0x4bc8dc0, "rooms", 0xc3a8018f37c83a00),
-    native("DELETE_PED", 0x4bc9280, "yacht", 0x066c9a3a33f10ebf),
-    native("DOES_GROUP_EXIST", 0x4bc9780, "guards", 0x060bf4418394f3dd),
-    native("_0xD4074D363491668F", 0x4bca200, "guards", 0xd4074d363491668f),
-    native("_GET_BLOCKING_OF_NON_TEMPORARY_EVENTS", 0x4bca690, "palmer", 0x0fcd5772d974c514),
-    native("GET_GROUP_SIZE", 0x4bcae70, "guards", 0xa35f65ba7219601c),
-    native("GET_LOOTING_PICKUP_TARGET_ENTITY", 0x4bcb520, "rooms", 0x1baf6545a8d34cfd),
-    native("VI_GET_PED_VITAL", 0x4bcb960, "guards", 0x8a0d044446e8fb87),
-    native("GET_PED_AS_GROUP_MEMBER", 0x4bcba60, "guards", 0x30dc1268aebaab7c),
-    native("GET_PED_GROUP_INDEX", 0x4bcc890, "guards", 0x4b18598a0e9d1ecc),
-    native("GET_PED_MAX_HEALTH", 0x4bcd2c0, "rooms", 0x17cdb10cb8ff5be9),
-    native("_GET_PED_MAX_STAMINA", 0x4bcd340, "rooms", 0x49ec11aa34bd501d),
-    native("GET_PED_MONEY", 0x4bcd440, "shop", 0x45784518c096eba4),
-    native("GET_PED_RELATIONSHIP_GROUP_DEFAULT_HASH", 0x4bcd640, "guards", 0xe84e1c71bd022f0f),
-    native("GET_PED_RELATIONSHIP_GROUP_HASH", 0x4bcd6a0, "guards", 0x9d26a0fb82422fb7),
-    native("_GET_PED_STAMINA", 0x4bcd8d0, "rooms", 0x76c5574a88a5e358),
-    native("IS_PED_DEAD_OR_DYING", 0x4bd0030, "empire", 0x7736afc7cce82124),
-    native("IS_PED_GROUP_MEMBER", 0x4bd0840, "guards", 0xcb98ee6e644fe1c7),
-    native("IS_PED_JUMPING", 0x4bd0ea0, "stretch", 0xff5f4068312543a6),
-    native("IS_PED_ON_FOOT", 0x4bd1280, "rooms", 0x4c80a64dfe011982),
-    native("_ADD_PED_BEHAVIOR_TAG", 0x4bd3a00, "guards", 0x5002b783fe5f3aed),
-    native("_0xF3043095112DFF9F", 0x4bd3de0, "guards", 0xf3043095112dff9f),
-    native("REMOVE_PED_FROM_GROUP", 0x4bd43f0, "guards", 0x04eb943d128bff80),
-    native("_RESTORE_PED_STAMINA", 0x4bd54c0, "rooms", 0x76405de098a97f2f),
-    native("_0xC753288C9B024633", 0x4bd5b20, "guards", 0xc753288c9b024633),
-    native("SET_BLOCKING_OF_NON_TEMPORARY_EVENTS", 0x4bd5cb0, "yacht", 0x9268240b607556b2),
-    native("_0xBF113FA5B6CEF325", 0x4bd6a30, "guards", 0xbf113fa5b6cef325),
-    native("_0x4E6F915D5756A313", 0x4bd6ab0, "guards", 0x4e6f915d5756a313),
-    native("SET_GROUP_SEPARATION_RANGE", 0x4bd70a0, "guards", 0x73011b1bbefd387a),
-    native("SET_PED_ACCURACY", 0x4bd78e0, "guards", 0xe2b62149851047a3),
-    native("SET_PED_AS_GROUP_LEADER", 0x4bd7af0, "guards", 0xab9a0431d587e69f),
-    native("SET_PED_AS_GROUP_MEMBER", 0x4bd7b80, "guards", 0x9a24ce4a60cb7f01),
-    native("SET_PED_CAN_TELEPORT_TO_GROUP_LEADER", 0x4bd8430, "guards", 0x4c0db9b8d1d0bdbf),
-    native("SET_PED_CONFIG_FLAG", 0x4bd8670, "guards", 0x40be3b9ce6ec01b3),
-    native("SET_PED_DENSITY_MULTIPLIER_THIS_FRAME", 0x4bd8960, "rooms", 0x20e10293d13add21),
-    native("SET_PED_DESIRED_HEADING", 0x4bd89b0, "rooms", 0xd557018f55a58131),
-    native("SET_PED_FLEE_ATTRIBUTES", 0x4bd8d60, "yacht", 0x837128368f5d2eec),
-    native("SET_PED_KEEP_TASK", 0x4bd95e0, "yacht", 0xf043fd1068e2c789),
-    native("SET_PED_RELATIONSHIP_GROUP_HASH", 0x4bda5d0, "guards", 0x7d62226d37f58b53),
-    native("SET_PED_SWEAT", 0x4bda790, "rooms", 0xa69c82e0d84fbfa0),
-    native("SET_RELATIONSHIP_BETWEEN_GROUPS", 0x4bdb410, "guards", 0xc8a5c85240da1476),
-    native("SET_SCENARIO_PED_DENSITY_MULTIPLIER_THIS_FRAME", 0x4bdb5e0, "rooms", 0x5e3fc76785aa9ebc),
-    native("_SET_AMBIENT_PED_DENSITY_MULTIPLIER_THIS_FRAME", 0x4bdbd40, "rooms", 0x1df591da54f2aac0),
-    native("GET_VEHICLE_PED_IS_USING", 0x4bf5050, "guards", 0xe5d157829f6b52fe),
-    native("_0x5729033625EDA6F2", 0x4bf56c0, "guards", 0x5729033625eda6f2),
-    native("IS_PED_GETTING_INTO_A_VEHICLE", 0x4bf5b70, "probe", 0xa8ddb87144f9d4d4),
-    native("IS_PED_IN_ANY_VEHICLE", 0x4bf5e90, "entry", 0xe2da35f466854298),
-    native("SET_PED_INTO_VEHICLE", 0x4bf8ea0, "guards", 0x61e3f9c208a4f29d),
-    native("START_TASK_ITEM_INTERACTION", 0x4bf99b0, "probe", 0xf9a6fcbe6c5ebdec),
-    native("TASK_ENTER_VEHICLE", 0x4bfa020, "guards", 0xb92f63573df1af55),
-    native("VI_CREATE_OBJECT_ASYNC", 0x4c129c0, "rooms", 0xb5d931480f975ee7),
-    native("VI_CREATE_OBJECT_ASYNC_V2", 0x4c12a70, "rooms", 0x62d7f2a8ec299d67),
-    native("DELETE_OBJECT", 0x4c12de0, "rooms", 0x78dd3d9c6ce6ebd9),
-    native("PLACE_OBJECT_ON_GROUND_PROPERLY", 0x4c16080, "rooms", 0x11df055ca757af15),
+    native("LAW::_ABSOLVE_PED_CRIMES", 0x3c040e0, "bribes", 0x86c2f731ea528e4d), // called ABSOLVE_CRIMES here before
+    native("LAW::_ABSOLVE_PED_FROM_WITNESSES", 0x3c04150, "bribes", 0x18c604751d80ce34),
+    native("LAW::_ABSOLVE_PED_RECOGNITION", 0x3c041b0, "bribes", 0x765eeacc6cbcdd50), // called ABSOLVE_RECOGNITION here before
+    native("ENTITY::DETACH_ENTITY", 0x3c071e0, "cruisedeck", 0x4071352c9b321629),
+    native("GRAPHICS::DRAW_LIGHT_WITH_RANGE", 0x3c07a90, "cruisedeck", 0xf206d80b2d261fb3),
+    native("ENTITY::GET_ENTITY_POPULATION_TYPE", 0x3c0a5a0, "yacht", 0x492847a4521d779d),
+    native("ENTITY::GET_ENTITY_SCRIPT", 0x3c0a820, "yacht", 0x5b4d4934a2e49b9e),
+    native("ENTITY::GET_ENTITY_SPEED_VECTOR", 0x3c0a880, "stretch", 0x95be623a0d24f67e),
+    native("ENTITY::GET_ENTITY_SPEED", 0x3c0a900, "yacht", 0x5acc207e04945aef),
+    native("ENTITY::GET_ENTITY_TYPE", 0x3c0a9e0, "rooms", 0x5b994b1f68096953),
+    native("ENTITY::_GET_PINNED_MAP_ENTITY", 0x3c0c030, "rooms", 0x447c2625b8ca1d5b),
+    native("PATH::_GET_POINT_OF_ROUTE_IN_GPS_SLOT", 0x3c0c090, "bribes", 0xd60e129b40a3cd50), // called ROUTE_POINT here before
+    native("PATH::_GET_POINTS_COUNT_OF_ROUTE_IN_GPS_SLOT", 0x3c0c0f0, "bribes", 0x5a9d873e78161eba), // called ROUTE_POINTS here before
+    native("ENTITY::IS_ENTITY_A_MISSION_ENTITY", 0x3c0d820, "yacht", 0xb24b442eec7e6f09),
+    native("ENTITY::IS_MAP_ENTITY_PINNED", 0x3c0ed20, "rooms", 0x6ab078f6e00bbe28),
+    native("ENTITY::PIN_CLOSEST_MAP_ENTITY", 0x3c0fa70, "rooms", 0x75b661ad90cf97da),
+    native("ENTITY::GET_ENTITY_BONE_INDEX_BY_NAME", 0x3c09b00, "gym_motion", 0x3893edb145357016),
+    native("ENTITY::GET_WORLD_POSITION_OF_ENTITY_BONE", 0x3c0ccf0, "gym_motion", 0xcb97e35a7d305af1),
+    native("ENTITY::SET_VEHICLE_AS_NO_LONGER_NEEDED", 0x3c13060, "lot", 0xbe729dc69d64058b),
+    native("ENTITY::SET_ENTITY_MAX_SPEED", 0x3c147f0, "cruise", 0x92685101d5f8b3bf),
+    native("CAMERA::ATTACH_CAM_TO_ENTITY", 0x3ccd8e0, "stretch", 0x904f5a6d023f2080),
+    native("CAMERA::_INITIATE_SCREEN_FADE_OUT", 0x3cd38f0, "home", 0xf9d89f596fc8a650),
+    native("CAMERA::POINT_CAM_AT_ENTITY", 0x3cd5560, "stretch", 0xf8b2c59e03d79819),
+    native("OBJECT::_REQUEST_SET_DOOR_FLAGS", 0x3cd5ff0, "home_doors", 0x395269f19e3f424e), // called _REQUEST_DOOR_FLAGS here before
+    native("CAMERA::_REVOKE_SCREEN_FADE_OUT", 0x3cd6350, "home", 0x4ceedcc24aa10604),
+    native("OBJECT::_SET_DOOR_OPEN_RATIO", 0x3cd6e50, "home_doors", 0xd86113579ec79365),
+    native("LAW::_END_LAW_RESPONSE_FOR_PED", 0x3e824f0, "bribes", 0x9016459c981ff906), // called END_LAW_RESPONSE here before
+    native("LAW::_CLEAR_CRIME_RECORD_FOR_PED", 0x3e82fa0, "bribes", 0xde5e897c76041647), // called CLEAR_RECORD here before
+    native("LAW::_DISCARD_CRIMES_OF_PED", 0x3e83c20, "bribes", 0x26c0fed09e467c98), // called DISCARD_CRIMES here before
+    native("LAW::_GET_CRIME_DISPATCH_TYPE_FOR_PLAYER", 0x3e84fa0, "airport", 0xebe3619beb718537), // called AIRPORT_DISPATCH here before
+    native("LAW::_IS_TRESPASSING_IN_ANY_AREA", 0x4bd2410, "airport", 0xc5a271146d698cdf), // called AIRPORT_AREA here before
+    native("MISC::GET_FRAME_COUNT", 0x3e85700, "cruisedeck", 0x030eff3e882056a7),
+    native("MISC::GET_FRAME_TIME", 0x3e85740, "cruise_reads", 0xeb31c3c7a18dfdd6),
+    native("MISC::GET_GAME_TIMER", 0x3e85810, "cruisedeck", 0x582c0998b0981713),
+    native("LAW::_GET_WANTED_INCIDENT_FOR_PED", 0x3e88160, "bribes", 0xc6083b9eaaa46238), // called INCIDENT_FOR_PED here before
+    native("LAW::GET_WANTED_SCORE", 0x3e88620, "bribes", 0xb7e09b7422a029fe),
+    native("INVENTORY::_INVENTORY_GET_ITEM_IS_NEW", 0x3e8a6a0, "lot", 0xaac99dd4e228b5e), // called IS_PERSONAL here before
+    native("PED::_IS_PED_A_COP", 0x3e8c080, "bribes", 0xcc532654bf7ae433), // called IS_PED_A_COP here before
+    native("LAW::_SET_ALL_PEDS_IGNORE_PED_CRIMES", 0x3e8fef0, "guards", 0xc1633965659d7dba), // called ALL_IGNORE_CRIMES here before
+    native("PLAYER::SET_POLICE_IGNORE_PLAYER", 0x3e90ff0, "bribes", 0x3cdc5451252f7504),
+    native("LAW::_SET_WANTED_ACTION_IGNORED_FOR_PED", 0x3e91860, "bribes", 0xc6e004e4798b2ec7), // called _SET_DISABLE_PLAYER_WANTED_LEVEL here before
+    native("LAW::_SUPPRESS_WITNESS_REPORTS_FOR_PED", 0x3e92830, "guards", 0x69669a8b7d0ee1ed), // called SUPPRESS_REPORTS here before
+    native("LAW::_SUPPRESS_WITNESSES_FOR_PED", 0x3e92890, "guards", 0xb59b3dec8efbb72b), // called _ENABLE_DISPATCH_LAW_2 here before
+    native("TASK::CREATE_SCENARIO_POINT_HASH_ATTACHED_TO_ENTITY", 0x445d0d0, "probe", 0x658bf9b286b54ec8),
+    native("TASK::_DELETE_SCENARIO_POINT", 0x445d230, "probe", 0xb0a5fd7c7e6b7201),
+    native("TASK::CREATE_SCENARIO_POINT_HASH", 0x445d190, "rooms", 0xbe24a75e6b48ba31),
+    native("TASK::_GET_SCENARIO_POINT_ARRAY_FROM_ENTITY", 0x445ee50, "rooms", 0x100615d94fdc6aed), // called SCEN_ARRAY_FROM_ENTITY here before
+    native("PATH::GET_VEHICLE_NODE_PROPERTIES", 0x445f610, "bribes", 0x578efcbca05a775e),
+    native("TASK::DOES_SCENARIO_POINT_EXIST", 0x4461ef0, "rooms", 0x69186b2e7beb8a53),
+    native("PED::SET_PED_SHOULD_PLAY_NORMAL_SCENARIO_EXIT", 0x44624f0, "home", 0xb0d524675c56d663),
+    native("STATS::STAT_ID_GET_INT", 0x4463de0, "fitness", 0x37fd10c1898043d5),
+    native("STATS::STAT_ID_SET_INT", 0x44640b0, "fitness", 0x6a19a1115b220a20),
+    native("MAP::_GET_WAYPOINT_COORDS", 0x44be440, "bribes", 0x3c0878c4d64cf2f8),
+    native("TASK::_GET_ITEM_INTERACTION_PROP_ENTITY", 0x44beeb0, "stretch", 0x58eb2497fa5feff1), // called _GET_ITEM_INTERACTION_ENTITY_FROM_PED here before
+    native("TASK::GET_ITEM_INTERACTION_STATE", 0x44bef20, "stretch", 0x390a1492955c235d),
+    native("TASK::IS_PED_RUNNING_TASK_ITEM_INTERACTION", 0x44c08d0, "stretch", 0x742f4121381b7f0),
+    native("TASK::IS_PED_WALKING", 0x44c09c0, "stretch", 0xd464f8e521b3e7b4),
+    native("MAP::IS_WAYPOINT_ACTIVE", 0x44c0de0, "bribes", 0x3954a11bdfd4e440),
+    native("TASK::IS_PED_RUNNING", 0x44c1430, "stretch", 0xe890d75d3ad79003),
+    native("TASK::IS_PED_SPRINTING", 0x44c14b0, "stretch", 0xd3f03e97a81ba832),
+    native("HUD::_SET_NEW_WAYPOINT_AT_COORD", 0x44c3730, "bribes", 0x43d5f41aed047ff0), // called SET_WAYPOINT here before
+    native("TASK::TASK_GO_STRAIGHT_TO_COORD", 0x44c5be0, "rooms", 0xb0e190742894a84b),
+    native("TASK::TASK_GO_TO_COORD_ANY_MEANS", 0x44c5ef0, "rooms", 0x8705c177a43bb734),
+    native("TASK::TASK_HELI_MISSION", 0x44c6bb0, "rides", 0x785d414b252fd61e),
+    native("TASK::_TASK_VEHICLE_DRIVE_TO_COORD_2", 0x44c9090, "rides", 0x4efa25d0fef70fe),
+    native("TASK::TASK_VEHICLE_DRIVE_TO_COORD", 0x44c9120, "rides", 0x9a6288581d5d55d0),
+    native("PLAYER::_GET_PLAYER_CHARACTER_HASH", 0x4500a90, "fitness", 0x6bb683fc651cce47), // called VI_GET_PLAYER_CHARACTER_HASH here before
+    native("VEHICLE::_GET_ALL_VEHICLE_TAGS", 0x4a81be0, "bribes", 0x6701043b76f92249), // called ALL_TAGS here before
+    native("VEHICLE::_GET_PREDEFINED_VEHICLE_HASH", 0x4a85680, "bribes", 0x30781299d6c7dcaa), // called PREDEFINED_HASH here before
+    native("VEHICLE::GET_VEHICLE_CLASS_FROM_NAME", 0x4a86280, "bribes", 0x295d8be7a3545c70), // called CLASS_FROM_NAME here before
+    native("VEHICLE::_GET_VEHICLE_PETROL_CAPACITY_AND_LEVEL", 0x4a86fc0, "lotcopy", 0x9d3825ff88c2acf0), // called PETROL here before
+    native("VEHICLE::_IS_LAW_ENFORCEMENT_VEHICLE", 0x4a89010, "bribes", 0x1a222320871fded3), // called IS_LAW_VEHICLE here before
+    native("VEHICLE::IS_VEHICLE_SIREN_ON", 0x4a8a7e0, "bribes", 0x2bd8340a7e0612f6),
+    native("VEHICLE::_SET_EMERGENCY_VEHICLE_SIREN_STATE", 0x4a8f360, "bribes", 0x23e82748bcee97b8),
+    native("VEHICLE::SET_VEHICLE_DOORS_LOCKED", 0x4a92fe0, "bribes", 0xf8a2aa2669087595),
+    native("VEHICLE::SET_VEHICLE_FORWARD_SPEED", 0x4a933c0, "yacht", 0x60ed09180606d50b),
+    native("VEHICLE::SET_VEHICLE_HAS_MUTED_SIRENS", 0x4a93600, "bribes", 0xa8f21f3c1960bf50),
+    native("VEHICLE::SET_VEHICLE_MAX_SPEED", 0x4a93d30, "cruise", 0xd264ee6c33562751),
+    native("VEHICLE::SET_VEHICLE_SIREN", 0x4a94660, "bribes", 0xbf8db1700ae93dc1), // called SIREN here before
+    native("VEHICLE::_SET_VEHICLE_SPECIAL_LIGHTS", 0x4a94780, "bribes", 0x1b9107b9a2ddff65), // called SPECIAL_LIGHTS here before
+    native("PATH::ADD_NAVMESH_REQUIRED_REGION", 0x4bc63b0, "rooms", 0x3c5403f730dec5a0),
+    native("PATH::ARE_ALL_NAVMESH_REGIONS_LOADED", 0x4bc6a80, "rooms", 0xe6b5c5157bea26a4),
+    native("PATH::GET_SAFE_COORD_FOR_PED", 0x4bce580, "rooms", 0x75be663549e37178),
+    native("PATH::IS_NAVMESH_LOADED_IN_AREA", 0x4bcfae0, "rooms", 0xc06f9d5a07ec3819),
+    native("PAD::GET_CONTROL_NORMAL", 0x4bca980, "cruise_reads", 0xacd84a9c13c36472),
+    native("PAD::IS_CONTROL_PRESSED", 0x4bcf600, "cruise_reads", 0x6a8da5b50c5de432),
+    native("PED::IS_PED_A_PLAYER", 0x4bcfb50, "cruise", 0x73934974edacb3cb),
+    native("PLAYER::_GET_CHARACTER_STAT_VALUE", 0x4bf3c60, "fitness", 0x5bea2e0b99571f5a), // called GET_CHAR_STAT here before
+    native("PED::IS_PED_IN_VEHICLE", 0x4bf5fa0, "lot", 0xd86446245c11b5f8),
+    native("PLAYER::_SET_CHARACTER_STAT_VALUE", 0x4bf8730, "fitness", 0xc9441974e6fa0bd7), // called SET_CHAR_STAT here before
+    native("AUDIO::SET_SIREN_WITH_NO_DRIVER", 0x4bf9430, "bribes", 0x4691430de010f97c),
+    native("HUD::_CREATE_LOCALIZED_TEXT", 0x37589b0, "phone", 0x2383ce86e9d52467), // called CREATE_TEXT here before // _0x2383CE86E9D52467
+    native("ENTITY::ATTACH_ENTITY_TO_ENTITY", 0x3c05b90, "yacht", 0x54f86920946442c7),
+    native("ENTITY::CREATE_MODEL_HIDE", 0x3c06bc0, "rooms", 0x04c3bbd9f967b74c),
+    native("ENTITY::DOES_ENTITY_EXIST", 0x3c07510, "rooms", 0xd1f0e9882bd42914),
+    native("ENTITY::FREEZE_ENTITY_POSITION", 0x3c08a00, "rooms", 0x294e68ab82610485),
+    native("ENTITY::GET_CARRIABLE_ENTITY_STATE", 0x3c08ec0, "rooms", 0x3c9102249e6ebdf6),
+    native("ENTITY::GET_ENTITY_COORDS", 0x3c09d00, "shop", 0x6c660bb25792a0f9),
+    native("ENTITY::GET_ENTITY_FORWARD_VECTOR", 0x3c09e60, "rooms", 0xa44f6468dbed263f),
+    native("ENTITY::GET_ENTITY_HEADING", 0x3c09ed0, "rooms", 0x91d0aaf83dcf226a),
+    native("ENTITY::GET_ENTITY_HEALTH", 0x3c09f50, "rooms", 0x158c3f087dc97878),
+    native("ENTITY::GET_ENTITY_MAX_HEALTH", 0x3c0a3e0, "guards", 0x92e8f3c3ea28a89f),
+    native("ENTITY::GET_ENTITY_MODEL", 0x3c0a460, "rooms", 0x6def2c9a2589560c),
+    native("ENTITY::GET_ENTITY_ROTATION", 0x3c0a7b0, "yacht", 0x3cd34b701f635079),
+    native("ENTITY::GET_ENTITY_UPRIGHT_VALUE", 0x3c0aa40, "yacht", 0xae9f3c41a9c67419),
+    native("ENTITY::IS_ENTITY_ATTACHED", 0x3c0dc90, "yacht", 0x40a63f48119529c5),
+    native("ENTITY::IS_ENTITY_DEAD", 0x3c0ddb0, "lot", 0x18afb44582a4e077),
+    native("ENTITY::_IS_ENTITY_FULLY_LOOTED", 0x3c0de70, "rooms", 0xfd17a8a9721be166),
+    native("ENTITY::IS_ENTITY_IN_AIR", 0x3c0ded0, "stretch", 0xb68dff497791c813),
+    native("ENTITY::IS_ENTITY_IN_WATER", 0x3c0e0a0, "yacht", 0x53bb98dc221a3eda),
+    native("ENTITY::REMOVE_MODEL_HIDE", 0x3c11140, "rooms", 0x8909dec5c0c7567a),
+    native("GRAPHICS::ADD_VEG_MODIFIER_SPHERE", 0x3c05190, "rooms", 0xa88ba18b05af086d),
+    native("GRAPHICS::REMOVE_VEG_MODIFIER_SPHERE", 0x3c11690, "rooms", 0xfc04985d630e7c93),
+    native("ENTITY::SET_ENTITY_AS_MISSION_ENTITY", 0x3c12f00, "rooms", 0xf7d1a79123e63d77),
+    native("ENTITY::SET_PED_AS_NO_LONGER_NEEDED", 0x3c12f70, "guards", 0xc9ab631cda6a22bd),
+    native("ENTITY::SET_ENTITY_COORDS_NO_OFFSET", 0x3c136d0, "rooms", 0x53e25c7adc65ccae),
+    native("ENTITY::SET_ENTITY_COORDS", 0x3c13760, "entry", 0xf9f5fd94f97bc258),
+    native("ENTITY::_SET_ENTITY_FULLY_LOOTED", 0x3c13a60, "rooms", 0x700167729430a0c2),
+    native("ENTITY::SET_ENTITY_HEADING", 0x3c13b80, "entry", 0xba3b9ae430d463f9),
+    native("ENTITY::SET_ENTITY_HEALTH", 0x3c13be0, "empire", 0x742054ea53d89812),
+    native("ENTITY::SET_ENTITY_INVINCIBLE", 0x3c14370, "photos", 0x3bd903475a3c78c9),
+    native("ENTITY::SET_ENTITY_MAX_HEALTH", 0x3c14790, "guards", 0x7a68274ae9918309),
+    native("ENTITY::SET_ENTITY_ROTATION", 0x3c14d00, "photos", 0x0121bbe16337ceb2),
+    native("ENTITY::SET_ENTITY_VELOCITY", 0x3c14f10, "stretch", 0x91692e90e3664484),
+    native("ENTITY::SET_ENTITY_VISIBLE", 0x3c14f80, "rooms", 0x37b27ed0e86b4b03),
+    native("CLOCK::ADD_TO_CLOCK_TIME", 0x3ccd6d0, "clock", 0x88fe2cc95483dae3),
+    native("CAMERA::CREATE_CAMERA", 0x3ccfe80, "photos", 0x15b993b9a8320786),
+    native("CAMERA::_CUT_GAMEPLAY_CAM_TO_RELATIVE_HEADING_AND_PITCH", 0x3cd0020, "rooms", 0x19a22eb794602c16),
+    native("CAMERA::DESTROY_CAM", 0x3cd00e0, "photos", 0x2802aebab1981f49),
+    native("CLOCK::GET_CLOCK_DAY_OF_MONTH", 0x3cd0d70, "clock", 0x3abb7f5a20d02869),
+    native("CLOCK::GET_CLOCK_HOURS", 0x3cd0e10, "clock", 0x3d4e6e6637d30df7),
+    native("CLOCK::GET_CLOCK_MINUTES", 0x3cd0e60, "clock", 0x47dc2440b1e9ddce),
+    native("CAMERA::GET_GAMEPLAY_CAM_COORD", 0x3cd1e40, "cruise_reads", 0xf467a691a6acdfdf),
+    native("CAMERA::GET_GAMEPLAY_CAM_RELATIVE_HEADING", 0x3cd1f00, "cruise_reads", 0xfb7667553b540ac9),
+    native("CAMERA::GET_GAMEPLAY_CAM_ROT", 0x3cd1fc0, "rooms", 0xa7d6a859fdad2d4a),
+    native("CLOCK::GET_MILLISECONDS_PER_GAME_MINUTE", 0x3cd24f0, "clock", 0x9afe13ad1b3472ed),
+    native("CAMERA::GET_FINAL_RENDERED_CAM_COORD", 0x3cd2f10, "camera", 0x13d4be90acad1fda),
+    native("CLOCK::_GET_SECONDS_SINCE_BASE_YEAR", 0x3cd3220, "clock", 0xed1bc94d87027417), // called VI_GET_CLOCK_EPOCH_SECONDS here before
+    native("CAMERA::IS_CAM_RENDERING", 0x3cd3ba0, "camera", 0x3ac92c60bbea0759),
+    native("CAMERA::IS_GAMEPLAY_CAM_RENDERING", 0x3cd4260, "camera", 0xb7cb1bed799f158e),
+    native("PED::IS_PED_IN_COMBAT", 0x3cd46a0, "rooms", 0x9959d871b7a60e03),
+    native("CAMERA::IS_SCREEN_FADED_OUT", 0x3cd4910, "guards", 0x20d007b80ab8d37f),
+    native("CLOCK::PAUSE_CLOCK", 0x3cd53c0, "photos", 0x6d40c881b2e5a6f3),
+    native("CAMERA::POINT_CAM_AT_COORD", 0x3cd5500, "photos", 0xe3c5bf3d6b74c6cb),
+    native("CAMERA::RENDER_SCRIPT_CAMS", 0x3cd5ee0, "photos", 0x1b6bd1b0ccd7ee98),
+    native("CAMERA::SET_CAM_ACTIVE", 0x3cd64a0, "photos", 0x9ec7ff3778d6a435),
+    native("CAMERA::SET_CAM_COORD", 0x3cd6540, "photos", 0x611b6219061182be),
+    native("CAMERA::SET_CAM_FOV", 0x3cd6640, "photos", 0x77262bd6d89991a6),
+    native("CLOCK::SET_CLOCK_TIME", 0x3cd69a0, "photos", 0x04d21127c5ad3a60),
+    native("PED::_SET_PED_ACCURACY_PROFILE", 0x3cd78c0, "pandamed", 0x9b68cbaf97fbc591),
+    native("PED::SET_PED_COMBAT_ABILITY", 0x3cd79c0, "guards", 0xc94d0257389dd3f2),
+    native("PED::SET_PED_COMBAT_ATTRIBUTES", 0x3cd7a40, "guards", 0xf86a1fe660886b8c),
+    native("INTERIOR::ACTIVATE_INTERIOR_ENTITY_SET", 0x3e82440, "rooms", 0xee3128c6e8b2f554),
+    native("MISC::CLEAR_AREA", 0x3e82f40, "rooms", 0x15882a4ec477d569),
+    native("PLAYER::CLEAR_PLAYER_WANTED_LEVEL", 0x3e83400, "photos", 0x6d738559b1b46693),
+    native("MISC::GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD", 0x3e85910, "entry", 0x9ce61954d5d63565),
+    native("INTERIOR::GET_INTERIOR_AT_COORDS", 0x3e85d40, "entry", 0xa3b96f8f322c9361),
+    native("INTERIOR::GET_INTERIOR_FROM_ENTITY", 0x3e85e00, "entry", 0xa89b909e4be89767),
+    native("INTERIOR::GET_INTERIOR_LOCATION_AND_NAMEHASH", 0x3e85eb0, "rooms", 0xc3d4fd797bae1782),
+    native("PLAYER::GET_MAX_WANTED_LEVEL", 0x3e86760, "photos", 0x1d4867b52fb3052e),
+    native("MISC::GET_MODEL_DIMENSIONS", 0x3e867b0, "photos", 0x2fab58182347222a),
+    native("MISC::_GET_STATUS_OF_SAVEGAME_OPERATION", 0x3e87d00, "rooms", 0x086ac7eae4f9a5d4),
+    native("PLAYER::GET_PLAYER_WANTED_LEVEL", 0x3e885a0, "empire", 0xf6740262543acd06),
+    native("INVENTORY::_INVENTORY_COMMIT_ITEM_CHANGE", 0x3e89820, "shop", 0xfe42d314ae5bfd32), // called ADD_REQUEST here before // _0xFE42D314AE5BFD32
+    native("INVENTORY::_INVENTORY_EQUIP_ITEM_WITH_GUID", 0x3e89dc0, "wardrobe", 0x7ad89f2f8cbcee1d),
+    native("INVENTORY::_INVENTORY_GET_ALL_KIT_INFO", 0x3e89f60, "shop", 0xb16211843394cbcf), // called REQUEST_OUTCOME here before // _0xB16211843394CBCF
+    native("INVENTORY::INVENTORY_GET_GUID_FROM_ITEMID", 0x3e8a200, "shop", 0xe7a37576779202c1),
+    native("INVENTORY::_INVENTORY_GET_INVENTORY_ID_FROM_PED", 0x3e8a2d0, "shop", 0x5c09919cec2dcb5d),
+    native("INVENTORY::_INVENTORY_GET_INVENTORY_ITEM_CHILD", 0x3e8a3f0, "shop", 0xd4c7c4bb3265b7a0),
+    native("INVENTORY::INVENTORY_GET_INVENTORY_ITEM", 0x3e8a4b0, "shop", 0x3b546f7668ff1710),
+    native("INVENTORY::_INVENTORY_GET_ITEM_DATA_WITH_GUID", 0x3e8a5d0, "shop", 0x4fc0409efda5e4e0), // called _INVENTORY_GET_FULL_INVENTORY_ITEM_DATA here before
+    native("INVENTORY::_INVENTORY_GET_ITEM_QUANTITY_WITH_ITEMID", 0x3e8a820, "shop", 0x0368842118780fa2), // called _INVENTORY_GET_INVENTORY_ITEM_COUNT_WITH_ITEMID here before
+    native("INVENTORY::_INVENTORY_MOVE_INVENTORY_ITEM", 0x3e8afa0, "shop", 0x6b17f62d4aaf7658), // called MOVE_REQUEST here before // _0x6B17F62D4AAF7658
+    native("INVENTORY::_INVENTORY_UNEQUIP_ITEM", 0x3e8b790, "shop", 0x14cf9c31606769b5), // called EQUIP_REQUEST here before // _0x14CF9C31606769B5
+    native("INVENTORY::_INVENTORY_USE_STACKABLE_ITEM", 0x3e8b8b0, "shop", 0x57630a15eaaa0ac4), // called REMOVE_REQUEST here before // _0x57630A15EAAA0AC4
+    native("PLAYER::IS_PLAYER_BEING_ARRESTED", 0x3e8bb00, "empire", 0x9c3a7c8b37e7c516),
+    native("INTERIOR::IS_INTERIOR_READY", 0x3e8bdf0, "entry", 0x2ba240376bea9f2d),
+    native("INTERIOR::IS_VALID_INTERIOR", 0x3e8c660, "goto", 0xa6086093fe83e4ce),
+    native("ITEMDATABASE::ITEMDATABASE_FILLOUT_ITEM_INFO", 0x3e8cf10, "shop", 0x4023ec4d016f5443),
+    native("ITEMDATABASE::_ITEMDATABASE_GET_ACQUIRE_COST_BY_INDEX", 0x3e8cfd0, "shop", 0x985da88a988d57c3), // called _ITEMDATABASE_GET_ACQUIRE_COST here before
+    native("ITEMDATABASE::_ITEMDATABASE_GET_ACQUIRE_COSTS_COUNT", 0x3e8d040, "shop", 0x6d2fbebbfe02252c),
+    native("ITEMDATABASE::_ITEMDATABASE_GET_DEFAULT_ITEM_SLOT", 0x3e8d4c0, "probe", 0xa827e8bd9bad4e2c), // called _GET_DEFAULT_ITEM_SLOT_INFO here before
+    native("ITEMDATABASE::_ITEMDATABASE_GET_FITS_SLOT_COUNT", 0x3e8d520, "shop", 0x403064b9d68f2e29),
+    native("ITEMDATABASE::_ITEMDATABASE_GET_FITS_SLOT_INFO", 0x3e8d580, "shop", 0x9312ad9e88def3eb),
+    native("ITEMDATABASE::_ITEMDATABASE_GET_HAS_SLOT_COUNT", 0x3e8d5e0, "shop", 0xa86288efbb6eaf97),
+    native("ITEMDATABASE::_ITEMDATABASE_GET_HAS_SLOT_INFO", 0x3e8d640, "shop", 0x817c893075642f24),
+    native("ITEMDATABASE::_ITEMDATABASE_GET_ITEM_MAX_COUNT_IN_SLOT", 0x3e8d940, "probe", 0x1d895ab517f1af41), // called _GET_ITEM_SLOT_MAX_COUNT here before
+    native("ITEMDATABASE::_ITEMDATABASE_LOCALIZATION_GET_NUM_LABEL_TYPES", 0x3e8e100, "names", 0x76efb79531395be1),
+    native("ITEMDATABASE::_ITEMDATABASE_LOCALIZATION_GET_NUM_VALUES", 0x3e8e160, "names", 0x5ec11515b677a27d),
+    native("ITEMDATABASE::_ITEMDATABASE_LOCALIZATION_GET_TYPE", 0x3e8e1c0, "names", 0x2ff8c2b53540a2be),
+    native("ITEMDATABASE::_ITEMDATABASE_LOCALIZATION_GET_VALUE", 0x3e8e220, "names", 0x23129158651a9ef0),
+    native("INTERIOR::PIN_INTERIOR_IN_MEMORY", 0x3e8e980, "entry", 0x4097fe9742c2cc15),
+    native("MISC::_PLM_QUEUE_SAVEGAME_OPERATION", 0x3e8eb30, "rooms", 0x25b9a814d864f969), // called _QUEUE_SAVEGAME_OPERATION here before
+    native("LAW::_SET_CAN_LAW_ARREST_PED", 0x3e901c0, "rescue", 0x3f4d07d3293f5738),
+    native("INVENTORY::_SET_ITEM_FOR_ENTITY", 0x3e90980, "lot", 0x9b10d2f10dc7c11e),
+    native("PLAYER::SET_MAX_WANTED_LEVEL", 0x3e90b70, "photos", 0x11dc91e6d75b42d3),
+    native("PLAYER::SET_PLAYER_WANTED_LEVEL", 0x3e91db0, "empire", 0x88c97e5e37d82c5f), // called VI_RAISE_PLAYER_WANTED_LEVEL here before
+    native("MISC::SET_WEATHER_TYPE", 0x3e920d0, "photos", 0x01f6a4a5a6e8b0e5),
+    native("INTERIOR::UNPIN_INTERIOR", 0x3e92fc0, "entry", 0x7eb09faaf802e5f4),
+    native("INTERIOR::DEACTIVATE_INTERIOR_ENTITY_SET", 0x3e93140, "rooms", 0xf85ae000cc47e5d3),
+    native("INTERIOR::IS_INTERIOR_ENTITY_SET_ACTIVE", 0x3e93510, "rooms", 0xeda0a7bdcd7ef35d),
+    native("STREAMING::CLEAR_FOCUS", 0x445c750, "photos", 0x1b6c104179335083),
+    native("PATH::GET_CLOSEST_VEHICLE_NODE_WITH_HEADING", 0x445dbe0, "lot", 0x34dbccabdc3002b3),
+    native("SCRIPT::GET_HASH_OF_THIS_SCRIPT_NAME", 0x445e0b0, "map", 0xa3d9b69f43d36d80),
+    native("TASK::_GET_SCENARIO_POINT_DIRECTION", 0x445efb0, "probe", 0xb4557a3c46c158e7), // called _GET_SCENARIO_POINT_HEADING here before
+    native("TASK::_GET_SCENARIO_POINT_ENTITY", 0x445f020, "probe", 0x1682c3978b98e9a1),
+    native("TASK::_GET_SCENARIO_POINT_PED_IS_USING", 0x445f080, "probe", 0x90adca6520866cca),
+    native("TASK::GET_SCENARIO_POINTS_IN_AREA", 0x445f170, "rooms", 0x1421e34acba13c48),
+    native("TASK::_GET_SCENARIO_TYPE_OF_POINT_PED_IS_USING", 0x445f1e0, "probe", 0xaa78625dd2fa8e44), // called _GET_SCENARIO_POINT_TYPE_PED_IS_USING here before
+    native("TASK::_GET_SCENARIO_TYPE_OF_POINT", 0x445f260, "probe", 0x5197855056dbaf4a), // called _GET_SCENARIO_POINT_TYPE here before
+    native("SHAPETEST::GET_SHAPE_TEST_RESULT", 0x445f390, "rooms", 0xaef704e212175383),
+    native("STREAMING::IS_LOAD_SCENE_LOADED", 0x445fa60, "rooms", 0xa3f8f868f6f608e4),
+    native("TASK::IS_PED_ACTIVE_IN_SCENARIO", 0x445fab0, "probe", 0x7d37d33c55eca06b),
+    native("PED::IS_PED_USING_ANY_SCENARIO", 0x445fc30, "rooms", 0x7f07aebca854b5cf),
+    native("STREAMING::IS_PLAYER_SWITCH_IN_PROGRESS", 0x445fe00, "guards", 0xad6886e212df34e0),
+    native("PATH::IS_POINT_ON_ROAD", 0x445ff20, "rooms", 0x03ac94f6eda40b54),
+    native("STREAMING::IS_MODEL_A_PED", 0x44604e0, "guards", 0x292e82253c0f6216),
+    native("STREAMING::_IS_THIS_MODEL_AN_OBJECT", 0x44605a0, "rooms", 0xf3059961d8b11e46), // called _IS_MODEL_AN_OBJECT here before
+    native("STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED", 0x4460770, "lot", 0xd742b065b5269106),
+    native("STREAMING::LOAD_SCENE_START_SPHERE", 0x4460840, "rooms", 0x40d0e830aec0755a), // called NEW_LOAD_SCENE_START_SPHERE here before
+    native("STREAMING::LOAD_SCENE_STOP", 0x44608b0, "rooms", 0x63c1863ca574fee6), // called NEW_LOAD_SCENE_STOP here before
+    native("STREAMING::_REQUEST_MODEL_ASYNC", 0x4461000, "rooms", 0x8d3bf9249a7145ee), // called VI_REQUEST_MODEL_ASYNC here before
+    native("STREAMING::REQUEST_MODEL", 0x4461060, "lot", 0x9db903cf05d701c5),
+    native("TASK::_SCENARIO_POINT_GET_COORDS", 0x4461e80, "probe", 0xde9f8fd657bad22c), // called _GET_SCENARIO_POINT_COORDS here before
+    native("SHAPETEST::START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE", 0x4462e00, "rooms", 0x5ce1aa79c886f927),
+    native("SCRIPT::GET_ID_OF_THIS_THREAD", 0x4468ff0, "map", 0x9410969faaada3cb),
+    native("STREAMING::HAS_MODEL_LOADED", 0x44695e0, "photos", 0x622a2e49ed7c4747),
+    native("STREAMING::IS_IPL_ACTIVE_HASH", 0x44698f0, "rooms", 0xef42c48328864646),
+    native("STREAMING::IS_MODEL_IN_CDIMAGE", 0x44699e0, "rooms", 0x8e930071290c4928),
+    native("SCRIPT::IS_THREAD_ACTIVE", 0x4469a40, "rooms", 0x27059be8b91651c9),
+    native("STREAMING::REMOVE_IPL_HASH", 0x4469d40, "rooms", 0x4bfeb469a5c1a308), // called REMOVE_IPL here before
+    native("ENTITY::GET_ENTITY_COLLISION_DISABLED", 0x3c09ca0, "shipbounds", 0xf0ba562555d0522c),
+    native("ENTITY::SET_ENTITY_COLLISION", 0x3c134d0, "shipbounds", 0xf6bac47309907df6),
+    native("INTERIOR::GET_INTERIOR_FROM_COLLISION", 0x3e93280, "shipbounds", 0xde705969afab2e5a),
+    native("INTERIOR::IS_COLLISION_MARKED_OUTSIDE", 0x3e934b0, "shipbounds", 0xae81da4d0d6ec694),
+    native("SCRIPT::_HAS_FORCED_EVENT_PED", 0x4469580, "shipbounds", 0xaf22f749c8dec91c), // called HAS_COLLISION_FOR_MODEL_LOADED here before
+    native("STREAMING::_REQUEST_COMPOSITE_CLIP_SET", 0x4469ee0, "shipbounds", 0x8c866061fc2240d2), // called REQUEST_COLLISION_FOR_MODEL here before
+    native("STREAMING::REQUEST_COLLISION_AT_COORD", 0x4469e80, "entry", 0x9d5fcc36f5c8df0e),
+    native("STREAMING::REQUEST_IPL_HASH", 0x4469f30, "rooms", 0x85651925a68983a5),
+    native("STREAMING::SET_FOCUS_POS_AND_VEL", 0x446a220, "photos", 0x99babf1dda091077),
+    native("MAP::BLIP_ADD_FOR_COORDS", 0x44bbfe0, "map", 0x09692ffdaab262ac),
+    native("MAP::BLIP_ADD_MODIFIER", 0x44bc2f0, "map_range", 0x40e921d099d2c9b5),
+    native("MAP::BLIP_REMOVE_MODIFIER", 0x44bc550, "map_range", 0xc2873e904fa62842),
+    native("MAP::_BLIP_SET_TEXT_BY_HASH", 0x44bc690, "map", 0xddbb343e2839e45e), // called _SET_BLIP_LABEL_KEY here before
+    native("MAP::_BLIP_SET_TEXT", 0x44bc6e0, "hud", 0x6d506409f43f5177), // called NAME_BLIP here before // _0x6D506409F43F5177
+    native("UILOG::_CLEAR_CACHED_OBJECTIVE", 0x44bc7a0, "hud", 0xd884be07200f2be8), // called _UILOG_CLEAR_CACHED_OBJECTIVE here before
+    native("TASK::CAN_START_ITEM_INTERACTION", 0x44bcd60, "probe", 0x09d93418d2e643b2),
+    native("TASK::CLEAR_PED_TASKS_IMMEDIATELY", 0x44bd5c0, "rooms", 0x834cdf67555cb075),
+    native("TASK::CLEAR_PED_TASKS", 0x44bd630, "guards", 0xe9500d321e10c3ed),
+    native("TASK::_CUFF_PED", 0x44bd9e0, "probe", 0x69182e8b867efc85), // called CUFF_PED here before
+    native("TASK::_GET_AVAILABLE_ITEM_INTERACTION", 0x44be4f0, "probe", 0x3675fb4db9b0380f),
+    native("TASK::GET_IS_CARRIABLE_ENTITY", 0x44be8f0, "rooms", 0xbc363069f33018d4),
+    native("TASK::IS_PED_BEING_ARRESTED", 0x44c0500, "empire", 0xba0129776f5f60c5),
+    native("TASK::IS_PED_CUFFED", 0x44c05e0, "empire", 0x436ef97a8b1aa64c),
+    native("PED::_LOAD_PED_ITEM_INTERACTION", 0x44c10f0, "probe", 0x5d521227fb0fd2b6),
+    native("TASK::MAKE_OBJECT_NOT_CARRIABLE", 0x44c11c0, "rooms", 0xd6f67cb29840312d),
+    native("MAP::REMOVE_BLIP", 0x44c2080, "map", 0xb8555ab50d3c3625),
+    native("MAP::SET_BLIP_COORDS", 0x44c28c0, "map_pickup", 0x1dc2b631b0098b0a),
+    native("MAP::SET_BLIP_SPRITE", 0x44c29c0, "map", 0xf812ada38b08b2cd),
+    native("TASK::_START_ITEM_INTERACTION", 0x44c40d0, "probe", 0xaba16e88ddc31078),
+    native("TASK::TASK_COMBAT_PED", 0x44c4990, "guards", 0xf8453b7b0e991b7b),
+    native("TASK::TASK_FOLLOW_TO_OFFSET_OF_ENTITY", 0x44c58a0, "guards", 0xca847381cfb51bd1),
+    native("TASK::TASK_HANDS_UP", 0x44c6a30, "probe", 0x865806ef0d154ce6),
+    native("TASK::TASK_LEAVE_ANY_VEHICLE", 0x44c7440, "guards", 0xc090ddb8afb2ab20),
+    native("TASK::TASK_STAND_STILL", 0x44c84e0, "yacht", 0x126ce6a66e641ec1),
+    native("TASK::TASK_START_SCENARIO_AT_POSITION", 0x44c8540, "probe", 0xcb50c32eb2e09e03),
+    native("TASK::TASK_START_SCENARIO_IN_PLACE_HASH", 0x44c85f0, "probe", 0xedd6eab0adb4abc9),
+    native("TASK::TASK_TURN_PED_TO_FACE_COORD", 0x44c8780, "rooms", 0xf53c7a8ee2256cf5),
+    native("TASK::TASK_USE_NEAREST_SCENARIO_TO_COORD", 0x44c8ad0, "rooms", 0x9991d4f1cdd40215),
+    native("TASK::TASK_USE_SCENARIO_POINT", 0x44c8b70, "probe", 0xb4957de3332519cd),
+    native("TASK::TASK_WANDER_STANDARD", 0x44ca780, "guards", 0xd8b095e444631f88),
+    native("UNLOCK::_UNLOCK_IS_LOOTABLE", 0x44cb750, "shop", 0xf99faf219940e681),
+    native("UNLOCK::_UNLOCK_IS_NEW", 0x44cb7b0, "shop", 0x855b62159bbe9945),
+    native("UNLOCK::UNLOCK_IS_UNLOCK_FLAG_SET", 0x44cb810, "shop", 0xf79734d90e203bc7), // called UNLOCK_BIT8 here before // _0xF79734D90E203BC7
+    native("UNLOCK::UNLOCK_IS_UNLOCKED", 0x44cb870, "shop", 0x49fbf18a3b499f38),
+    native("UNLOCK::_UNLOCK_IS_VALID", 0x44cb8d0, "shop", 0xa690db2a8556e584), // called _0xA690DB2A8556E584 here before
+    native("UNLOCK::UNLOCK_IS_VISIBLE", 0x44cb930, "shop", 0x8a50f6947a775eb4),
+    native("MAP::GET_BLIP_FROM_ENTITY", 0x44cc350, "map_pickup", 0x4292902f92d3be57),
+    native("UIEVENTS::_EVENTS_UI_NOTIFY_ARRAY_CLEARED", 0x44cc860, "phone", 0xe8f92156d811aa3f), // called GRID_CLEARED here before // _0xE8F92156D811AA3F
+    native("UIEVENTS::EVENTS_UI_PEEK_MESSAGE", 0x44ccba0, "shop", 0x0d8086c86fdc8efc),
+    native("UILOG::_UILOG_PRINT_CACHED_OBJECTIVE", 0x44ccca0, "hud", 0x2138e9ff1666faad),
+    native("DATABINDING::_REGISTER_OBJECT", 0x44ccee0, "phone", 0xa6f162820ac173a1), // called OPEN_SCREEN here before // _0xA6F162820AC173A1
+    native("UILOG::UILOG_SET_CACHED_OBJECTIVE", 0x44cd4f0, "hud", 0xbb8c275af34a2e1e), // called _SHOW_OBJECTIVE_TEXT here before
+    native("HUD::_SET_MISSION_HUD_ITEM_TEXT_STRING", 0x44cd910, "hud", 0x42e150ea5a2efdd7), // called TEXT_DE0 here before // _0x42E150EA5A2EFDD7
+    native("HUD::_SET_PAUSEMAP_MESSAGE", 0x44ce240, "hud", 0x839e2ce34f6e837d), // called TEXT_330 here before // _0x839E2CE34F6E837D
+    native("DATABINDING::_DATABINDING_UNREGISTER_OBJECT", 0x44ce460, "phone", 0x74ec2c525d399f5c), // called CLOSE_VIEW here before // _0x74EC2C525D399F5C
+    native("PLAYER::_ADD_INTERACTION_GROUP_FLAG", 0x44fbf20, "hud", 0xcd4eda6803090afb), // called _ADD_INTERACTION_PROMPT_FLAG here before
+    native("PLAYER::_ADD_INTERACTION_OPTION_FLAG", 0x44fbf70, "hud", 0x48226a6b6c29437c), // called _ADD_INTERACTION_ACTION_FLAG here before
+    native("PLAYER::_ADD_INTERACTION_OPTION", 0x44fbfc0, "hud", 0xa484b343073abc02), // called _GET_INTERACTION_ACTION_ID here before
+    native("PLAYER::_GET_LOCAL_PLAYER_TARGET_OF_ITEM_INTERACTION", 0x44ffea0, "probe", 0xbd8101c828aa9fe6),
+    native("PLAYER::_GET_PLAYER_GROUP_OPTION_BY_NAME", 0x4500eb0, "probe", 0xe6beecfbd2fd1986), // called FIND_INTERACTION_ACTION_BY_INPUT here before
+    native("PLAYER::_GET_PLAYER_HOLD_PROGRESS", 0x4501100, "hud", 0xbf38fe57eee3bfbe), // called PROGRESS here before // _0xBF38FE57EEE3BFBE
+    native("PLAYER::GET_PLAYER_INTERACTION_TARGET_ENTITY", 0x4501370, "rooms", 0x3cd0db1ec11e0857),
+    native("PLAYER::GET_PLAYERS_LAST_VEHICLE", 0x4501530, "probe", 0xf4f4e615d069188d),
+    native("PLAYER::PLAYER_PED_ID", 0x4504480, "shop", 0x6471f11ff69d8a77),
+    native("PLAYER::_REGISTER_INTERACTION_GROUP_FROM_STRUCT", 0x4504d60, "hud", 0xd3cf049d2b06083d), // called _CREATE_INTERACTION_PROMPT_WITH_PARAMS here before
+    native("PLAYER::_REGISTER_INTERACTION_GROUP", 0x4504dd0, "hud", 0x4c941fa2c85614fe), // called CREATE_PROMPT here before // _0x4C941FA2C85614FE
+    native("PLAYER::_REGISTER_INTERACTION_ON_TRIGGERED", 0x4504ea0, "probe", 0x19fd7c058006b8cd), // called ADD_INTERACTION_ACTION_LISTENER here before
+    native("PLAYER::_SET_PLAYER_ACTION_POINT_APPEARANCE", 0x4507350, "hud", 0x476d759f624bd885), // called PROMPT_SETTING here before // _0x476D759F624BD885
+    native("PLAYER::_SET_PLAYER_ACTION_PROMPT_LABEL_TEXT", 0x45077b0, "hud", 0xda932caee92f54fb), // called _SET_INTERACTION_ACTION_TEXT here before
+    native("PLAYER::_SET_PLAYER_ACTION_PROMPT_LABEL", 0x4507870, "probe", 0x6377bda09140ef83), // called SET_INTERACTION_ACTION_LABEL here before
+    native("PLAYER::_UNREGISTER_INTERACTION_GROUP", 0x450a780, "hud", 0xd00bbc05ba38c563), // called _REMOVE_INTERACTION_PROMPT here before
+    native("VEHICLE::_ADD_MOD_ITEM_TO_VEHICLE", 0x4a7e390, "lot", 0xf8d9720ab9633c40),
+    native("VEHICLE::_ADD_VEHICLE_TO_STORED_STATES", 0x4a7e690, "lot", 0xb06b500dcd937238),
+    native("VEHICLE::_APPLY_VEHICLE_PRESET_BY_HASH", 0x4a7e950, "lot", 0x6641a3e95c5a9bcf),
+    native("VEHICLE::_CREATE_VEHICLE_FROM_SETUP_ASYNC", 0x4a80260, "shop", 0xe964952958def7b3), // called VI_CREATE_VEHICLE_ASYNC here before
+    native("VEHICLE::DELETE_VEHICLE", 0x4a80530, "photos", 0x73b58f071df56f62),
+    native("VEHICLE::EXPLODE_VEHICLE", 0x4a81600, "lot", 0x13a896288a231261),
+    native("WEAPON::GET_BEST_PED_WEAPON", 0x4a821a0, "guards", 0x7477751d7b7c1671),
+    native("VEHICLE::GET_CLOSEST_VEHICLE", 0x4a824c0, "hud", 0xc9bae7e4ad0ba2fc),
+    native("VEHICLE::GET_CONVERTIBLE_ROOF_STATE", 0x4a82590, "lot", 0xb0fd0b996326ba85),
+    native("VEHICLE::_GET_CURRENT_MOD_ITEM_IN_SLOT_ON_VEHICLE", 0x4a82780, "lot", 0x5f92584040affa8b),
+    native("VEHICLE::_GET_INTERIOR_DIRT_LEVEL", 0x4a83710, "lot", 0x5f025cb9fdeb6d7d),
+    native("VEHICLE::_GET_LIGHTS_STATE", 0x4a83f70, "lot", 0x67ab7a0838693a63),
+    native("VEHICLE::GET_VEHICLE_MAX_NUMBER_OF_PASSENGERS", 0x4a84370, "guards", 0xea19d1f9563aa0e3),
+    native("VEHICLE::_GET_MOD_ITEM_LINKED_ITEMS", 0x4a843d0, "lot", 0x59d18972bbe09530),
+    native("VEHICLE::_GET_MOD_ITEMS_FOR_SLOT", 0x4a84430, "lot", 0x0e0fd900737c79f8),
+    native("VEHICLE::_GET_MOD_ITEMS_IN_SLOT_ON_VEHICLE", 0x4a84490, "lot", 0xe51d7285c47a12d1),
+    native("VEHICLE::_GET_MOD_ITEMS_ON_VEHICLE", 0x4a844f0, "lot", 0xa94b764bc661fd57),
+    native("VEHICLE::_GET_MOD_KIT_ITEMS", 0x4a84550, "lot", 0x16622dea083f0d14),
+    native("VEHICLE::_GET_MOD_SLOTS_FOR_VEHICLE", 0x4a845c0, "lot", 0x2e5604c482904422),
+    native("VEHICLE::_GET_MUD_LEVEL", 0x4a849e0, "lot", 0x0a701377e82b5cf3),
+    native("VEHICLE::GET_PED_IN_VEHICLE_SEAT", 0x4a85110, "yacht", 0x8f49ac9944bf22dd),
+    native("VEHICLE::_GET_POSSIBLE_PRESETS_FOR_VEHICLE", 0x4a85620, "lot", 0xc16c62d9131b10a7),
+    native("WEAPON::GET_SELECTED_PED_WEAPON", 0x4a85c40, "guards", 0xa8fed2547bda3a0f), // called _GET_PED_CURRENT_HELD_WEAPON here before
+    native("VEHICLE::GET_VEHICLE_BODY_HEALTH", 0x4a86150, "lot", 0x81cc3e91bdeec47a),
+    native("VEHICLE::_GET_VEHICLE_CHILD_MOD_ITEMS", 0x4a86220, "lot", 0xa10b60b3b7652e54),
+    native("VEHICLE::GET_VEHICLE_DIRT_LEVEL", 0x4a863a0, "lot", 0x08dec77710f86aaa),
+    native("VEHICLE::_GET_VEHICLE_MAKE_TEXT_FROM_MODEL", 0x4a86960, "shop", 0x9226881282a84ea0), // called PHONE_LIST here before // _0x9226881282A84EA0
+    native("VEHICLE::_GET_VEHICLE_MOD_ITEM_SLOT", 0x4a86c40, "lot", 0xac7e989ca0303b7a),
+    native("VEHICLE::GET_VEHICLE_PLATE_TYPE", 0x4a87090, "lot", 0x326d86ce4371b078),
+    native("VEHICLE::_GET_VEHICLE_WINDOW_TINT", 0x4a87500, "lot", 0x7b4f18b61ef608ec),
+    native("WATER::GET_WATER_HEIGHT", 0x4a879a0, "photos", 0xd77ec09603574dc0),
+    native("WEAPON::_GIVE_WEAPON_COLLECTION_TO_PED", 0x4a87ea0, "guards", 0x338da2fb7665fb50),
+    native("WEAPON::IS_PED_ARMED", 0x4a89230, "guards", 0xf5c1568e3496f097),
+    native("VEHICLE::IS_THIS_MODEL_A_BOAT", 0x4a897e0, "shop", 0xa48bc4ea86630383),
+    native("VEHICLE::IS_THIS_MODEL_A_HELI", 0x4a898a0, "shop", 0x6241eb3f464a92e9), // called IS_HELI here before // _0x6241EB3F464A92E9
+    native("VEHICLE::_IS_THIS_MODEL_A_JETSKI", 0x4a89900, "shop", 0xb9874e62fb539c94), // called IS_PLANE here before // _0xB9874E62FB539C94
+    native("VEHICLE::IS_VEHICLE_A_CONVERTIBLE", 0x4a89c00, "lot", 0x4393c2f18484220c),
+    native("VEHICLE::IS_VEHICLE_EXTRA_TURNED_ON", 0x4a8a040, "lot", 0xdae82bae3137eebd),
+    native("VEHICLE::IS_VEHICLE_SEAT_FREE", 0x4a8a720, "guards", 0x355b131b1fad3e4e),
+    native("VEHICLE::IS_VEHICLE_STOLEN", 0x4a8a8a0, "vehicle_registration", 0x14e9193cddcca2cf),
+    native("VEHICLE::IS_VEHICLE_TYRE_BURST", 0x4a8aaf0, "lot", 0x0522993d57192214),
+    native("WEAPON::IS_WEAPON_PISTOL", 0x4a8b550, "guards", 0xce1125492239b0a1),
+    native("WEAPON::IS_WEAPON_RIFLE", 0x4a8b670, "guards", 0x81403bdff57dce84),
+    native("WEAPON::IS_WEAPON_SHOTGUN", 0x4a8b790, "guards", 0xb1316a2a38ac79e8),
+    native("VEHICLE::_REMOVE_MOD_ITEM_FROM_VEHICLE", 0x4a8cf40, "lot", 0xbaf45734dd937c4e),
+    native("VEHICLE::SET_BOAT_ANCHOR", 0x4a8e620, "yacht", 0xfa46d9a65154fbb0),
+    native("VEHICLE::SET_BOAT_LOW_LOD_ANCHOR_DISTANCE", 0x4a8e740, "cruise_anchor", 0xaaf295601cd9eacd),
+    native("ENTITY::HAS_ENTITY_COLLIDED_WITH_ANYTHING", 0x3c0d360, "cruise_anchor", 0x38b06f0020e78ae1),
+    native("VEHICLE::SET_VEHICLE_LOD_MULTIPLIER", 0x4a93cd0, "cruise_anchor", 0x615133f0a0a1d4e4),
+    native("PHYSICS::ACTIVATE_PHYSICS", 0x44fbb70, "cruise_anchor", 0x0f1df8cf8efcee52),
+    native("WEAPON::SET_CURRENT_PED_WEAPON", 0x4a8eca0, "guards", 0xab6883f352096d4d),
+    native("VEHICLE::_SET_INTERIOR_DIRT_LEVEL", 0x4a90070, "lot", 0x5575cdeb38c8b5a0),
+    native("VEHICLE::_SET_LIGHTS_STATE", 0x4a90310, "lot", 0x322dbcf7d628e999),
+    native("VEHICLE::_SET_MUD_LEVEL_FOR_VEHICLE", 0x4a906d0, "lot", 0x9b34cd75b2ea1b68),
+    native("VEHICLE::SET_PARKED_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME", 0x4a908c0, "photos", 0xc729e2b501205689),
+    native("VEHICLE::_SET_PETROL_LEVEL_FRACTION", 0x4a90d90, "lot", 0x27af2b2cb362ac7b),
+    native("VEHICLE::SET_RANDOM_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME", 0x4a90fd0, "photos", 0x6f1e15f3e06e2bbb),
+    native("VEHICLE::SET_VEHICLE_BODY_HEALTH", 0x4a91fd0, "lot", 0x0d73985faa33551b),
+    native("VEHICLE::SET_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME", 0x4a92990, "photos", 0x03d84ecc9f9c8b14),
+    native("VEHICLE::SET_VEHICLE_DIRT_LEVEL", 0x4a92aa0, "photos", 0x116ea2f58a73cb9f),
+    native("VEHICLE::SET_VEHICLE_DOOR_BROKEN", 0x4a92bc0, "lot", 0x5e39287f699930df),
+    native("VEHICLE::SET_VEHICLE_ENGINE_ON", 0x4a93160, "lot", 0x3465d18749b305eb),
+    native("VEHICLE::SET_VEHICLE_HAS_BEEN_OWNED_BY_PLAYER", 0x4a935a0, "vehicle_registration", 0x12c6863a44a5c057),
+    native("VEHICLE::SET_VEHICLE_IS_STOLEN", 0x4a93af0, "vehicle_registration", 0x200da36593cd037e),
+    native("VEHICLE::SET_VEHICLE_ON_GROUND_PROPERLY", 0x4a94020, "probe", 0xfe1f80ad8d9cccda),
+    native("VEHICLE::SET_VEHICLE_TYRE_BURST", 0x4a94c70, "lot", 0x7ebef0d1e7e88c8d),
+    native("VEHICLE::SMASH_VEHICLE_WINDOW", 0x4a95660, "lot", 0x6e20d1c36cf323ae),
+    native("PED::_BUDDY_ADD_PED", 0x4bc6fa0, "guards", 0xcb3636bcc4f7aac1), // called _0xCB3636BCC4F7AAC1 here before
+    native("PED::CLEAR_PED_BLOOD_DAMAGE", 0x4bc7ca0, "rooms", 0x5a5ba7e8701dd98a),
+    native("PED::CLEAR_PED_ENV_DIRT", 0x4bc7e70, "rooms", 0x597bad5a9a7a26aa),
+    native("PED::CLEAR_PED_WETNESS", 0x4bc8650, "rooms", 0x255bc181638df889),
+    native("PED::CREATE_GROUP", 0x4bc8c20, "guards", 0xf011e5c26fc8f141),
+    native("PED::_CREATE_PED_OUTFIT", 0x4bc8dc0, "rooms", 0xc3a8018f37c83a00), // called VI_CREATE_PED_FROM_MODEL_ASYNC here before
+    native("PED::DELETE_PED", 0x4bc9280, "yacht", 0x066c9a3a33f10ebf),
+    native("PED::DOES_GROUP_EXIST", 0x4bc9780, "guards", 0x060bf4418394f3dd),
+    native("PED::_FORCE_SET_PED_ARMOUR_ON_BODY_PART", 0x4bca200, "guards", 0xd4074d363491668f), // called _0xD4074D363491668F here before
+    native("PED::_GET_BLOCKING_OF_NON_TEMPORARY_EVENTS", 0x4bca690, "palmer", 0x0fcd5772d974c514),
+    native("PED::GET_GROUP_SIZE", 0x4bcae70, "guards", 0xa35f65ba7219601c),
+    native("PED::_GET_LAST_VEHICLE_PED_WAS_USING", 0x4bcb520, "rooms", 0x1baf6545a8d34cfd), // called GET_LOOTING_PICKUP_TARGET_ENTITY here before
+    native("PED::_GET_PED_ARMOUR_ON_BODY_PART", 0x4bcb960, "guards", 0x8a0d044446e8fb87), // called VI_GET_PED_VITAL here before
+    native("PED::GET_PED_AS_GROUP_MEMBER", 0x4bcba60, "guards", 0x30dc1268aebaab7c),
+    native("PED::GET_PED_GROUP_INDEX", 0x4bcc890, "guards", 0x4b18598a0e9d1ecc),
+    native("PED::GET_PED_MAX_HEALTH", 0x4bcd2c0, "rooms", 0x17cdb10cb8ff5be9),
+    native("PED::_GET_PED_MAX_STAMINA", 0x4bcd340, "rooms", 0x49ec11aa34bd501d),
+    native("PED::GET_PED_MONEY", 0x4bcd440, "shop", 0x45784518c096eba4),
+    native("PED::GET_PED_RELATIONSHIP_GROUP_DEFAULT_HASH", 0x4bcd640, "guards", 0xe84e1c71bd022f0f),
+    native("PED::GET_PED_RELATIONSHIP_GROUP_HASH", 0x4bcd6a0, "guards", 0x9d26a0fb82422fb7),
+    native("PED::_GET_PED_STAMINA", 0x4bcd8d0, "rooms", 0x76c5574a88a5e358),
+    native("PED::IS_PED_DEAD_OR_DYING", 0x4bd0030, "empire", 0x7736afc7cce82124),
+    native("PED::IS_PED_GROUP_MEMBER", 0x4bd0840, "guards", 0xcb98ee6e644fe1c7),
+    native("PED::IS_PED_JUMPING", 0x4bd0ea0, "stretch", 0xff5f4068312543a6),
+    native("PED::IS_PED_ON_FOOT", 0x4bd1280, "rooms", 0x4c80a64dfe011982),
+    native("PED::_PUSH_MOOD_ON_PED", 0x4bd3a00, "guards", 0x5002b783fe5f3aed), // called _ADD_PED_BEHAVIOR_TAG here before
+    native("PED::_REMOVE_FOLLOWER_FROM_PED", 0x4bd3de0, "guards", 0xf3043095112dff9f), // called _0xF3043095112DFF9F here before
+    native("PED::REMOVE_PED_FROM_GROUP", 0x4bd43f0, "guards", 0x04eb943d128bff80),
+    native("PED::_RESTORE_PED_STAMINA", 0x4bd54c0, "rooms", 0x76405de098a97f2f),
+    native("PED::_SET_BLOCK_EVENTS_FOR_BUDDY_PEDS", 0x4bd5b20, "guards", 0xc753288c9b024633), // called _0xC753288C9B024633 here before
+    native("PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS", 0x4bd5cb0, "yacht", 0x9268240b607556b2),
+    native("PED::_SET_ENABLE_BUDDY_MODE", 0x4bd6a30, "guards", 0xbf113fa5b6cef325), // called _0xBF113FA5B6CEF325 here before
+    native("PED::_SET_ENABLE_GROUP_FOLLOW", 0x4bd6ab0, "guards", 0x4e6f915d5756a313), // called _0x4E6F915D5756A313 here before
+    native("PED::SET_GROUP_SEPARATION_RANGE", 0x4bd70a0, "guards", 0x73011b1bbefd387a),
+    native("PED::SET_PED_ACCURACY", 0x4bd78e0, "guards", 0xe2b62149851047a3),
+    native("PED::SET_PED_AS_GROUP_LEADER", 0x4bd7af0, "guards", 0xab9a0431d587e69f),
+    native("PED::SET_PED_AS_GROUP_MEMBER", 0x4bd7b80, "guards", 0x9a24ce4a60cb7f01),
+    native("PED::SET_PED_CAN_TELEPORT_TO_GROUP_LEADER", 0x4bd8430, "guards", 0x4c0db9b8d1d0bdbf),
+    native("PED::SET_PED_CONFIG_FLAG", 0x4bd8670, "guards", 0x40be3b9ce6ec01b3),
+    native("PED::SET_PED_DENSITY_MULTIPLIER_THIS_FRAME", 0x4bd8960, "rooms", 0x20e10293d13add21),
+    native("PED::SET_PED_DESIRED_HEADING", 0x4bd89b0, "rooms", 0xd557018f55a58131),
+    native("PED::SET_PED_FLEE_ATTRIBUTES", 0x4bd8d60, "yacht", 0x837128368f5d2eec),
+    native("PED::SET_PED_KEEP_TASK", 0x4bd95e0, "yacht", 0xf043fd1068e2c789),
+    native("PED::SET_PED_RELATIONSHIP_GROUP_HASH", 0x4bda5d0, "guards", 0x7d62226d37f58b53),
+    native("PED::SET_PED_SWEAT", 0x4bda790, "rooms", 0xa69c82e0d84fbfa0),
+    native("PED::SET_RELATIONSHIP_BETWEEN_GROUPS", 0x4bdb410, "guards", 0xc8a5c85240da1476),
+    native("PED::SET_SCENARIO_PED_DENSITY_MULTIPLIER_THIS_FRAME", 0x4bdb5e0, "rooms", 0x5e3fc76785aa9ebc),
+    native("PED::_SET_WANDERING_PED_DENSITY_MULTIPLIER_THIS_FRAME", 0x4bdbd40, "rooms", 0x1df591da54f2aac0), // called _SET_AMBIENT_PED_DENSITY_MULTIPLIER_THIS_FRAME here before
+    native("PED::GET_VEHICLE_PED_IS_USING", 0x4bf5050, "guards", 0xe5d157829f6b52fe),
+    native("ANIMSCENE::_IS_CUTSCENE_PLAYING", 0x4bf56c0, "guards", 0x5729033625eda6f2), // called _0x5729033625EDA6F2 here before
+    native("PED::IS_PED_GETTING_INTO_A_VEHICLE", 0x4bf5b70, "probe", 0xa8ddb87144f9d4d4),
+    native("PED::IS_PED_IN_ANY_VEHICLE", 0x4bf5e90, "entry", 0xe2da35f466854298),
+    native("PED::SET_PED_INTO_VEHICLE", 0x4bf8ea0, "guards", 0x61e3f9c208a4f29d),
+    native("TASK::START_TASK_ITEM_INTERACTION", 0x4bf99b0, "probe", 0xf9a6fcbe6c5ebdec),
+    native("TASK::TASK_ENTER_VEHICLE", 0x4bfa020, "guards", 0xb92f63573df1af55),
+    native("OBJECT::CREATE_OBJECT_NO_OFFSET", 0x4c129c0, "rooms", 0xb5d931480f975ee7), // called VI_CREATE_OBJECT_ASYNC here before
+    native("OBJECT::CREATE_OBJECT", 0x4c12a70, "rooms", 0x62d7f2a8ec299d67), // called VI_CREATE_OBJECT_ASYNC_V2 here before
+    native("OBJECT::DELETE_OBJECT", 0x4c12de0, "rooms", 0x78dd3d9c6ce6ebd9),
+    native("OBJECT::PLACE_OBJECT_ON_GROUND_PROPERLY", 0x4c16080, "rooms", 0x11df055ca757af15),
     // Other functions, globals and tables. Ordered so that a signature
     // scoped to another entry comes after it.
     //
@@ -583,6 +645,11 @@ pub static ENTRIES: &[Entry] = &[
         Sig { scope: Scope::Code, pattern: "4C 8B 35 ?? ?? ?? ?? 49 8B 56 28 89 D9 49 8B 3E", pick: Pick::Rel { disp: 3, end: 7 } },
         Sig { scope: Scope::Code, pattern: "4C 8B 3D ?? ?? ?? ?? 41 C7 46 1C 00 0D 00 00 C4 C1 78 29 46 20", pick: Pick::Rel { disp: 3, end: 7 } },
     ]),
+    // Entries in use and room for all of them, for shopgrass.rs.
+    global("VEG_MODIFIERS", 0xab83df0, "rooms", &[
+        Sig { scope: Scope::Code, pattern: "44 0F B7 35 ?? ?? ?? ?? BE FF FF FF FF 66 44 39 35 ?? ?? ?? ?? 0F 86", pick: Pick::Rel { disp: 4, end: 8 } },
+        Sig { scope: Scope::Code, pattern: "0F B7 3D ?? ?? ?? ?? 85 FF 74 ?? 8D 4F FF E8 ?? ?? ?? ?? 85 C0 78", pick: Pick::Rel { disp: 3, end: 7 } },
+    ]),
     global("DOOR_TABLE", 0x7c22880, "goto", &[
         Sig { scope: Scope::Code, pattern: "C1 EB 07 C5 F9 6E C7 C4 E2 79 78 F0 8B 05 ?? ?? ?? ??", pick: Pick::Rel { disp: 14, end: 18 } },
     ]),
@@ -637,6 +704,16 @@ pub static ENTRIES: &[Entry] = &[
     func("ENTITY_HANDLE", 0x2a6520, "rooms", &[
         Sig { scope: Scope::Code, pattern: "41 56 56 57 53 48 83 EC 38 C5 F8 57 C0 48 89 D6", pick: Pick::At(0) },
         Sig { scope: Scope::Code, pattern: "C5 FA 11 47 10 E8 ?? ?? ?? ?? 48 8B 35 ?? ?? ?? ?? 48 8D 5C 24 ??", pick: Pick::Rel { disp: 6, end: 10 } },
+    ]),
+    // Optional. Without them a scaled piece of a house can go missing while it
+    // is in view (shoppiecebox.rs).
+    func("BOX_OF", 0x4f2b2d0, "piece_boxes", &[
+        Sig { scope: Scope::Code, pattern: "48 83 EC 28 E8 ?? ?? ?? ?? 48 85 C0 74 06 80 78 14 00 74 05", pick: Pick::Rel { disp: 5, end: 9 } },
+        Sig { scope: Scope::Code, pattern: "8B 89 9C 00 00 00 48 89 D6 E8 ?? ?? ?? ?? 48 85 C0 74 1D C5 F8 28 40 20", pick: Pick::Rel { disp: 10, end: 14 } },
+    ]),
+    func("BOX_ASK", 0x11148e0, "piece_boxes", &[
+        Sig { scope: Scope::Code, pattern: "48 83 EC 28 E8 ?? ?? ?? ?? 48 85 C0 74 06 80 78 14 00 74 05", pick: Pick::At(0) },
+        Sig { scope: Scope::Code, pattern: "8B 8E 9C 00 00 00 E8 ?? ?? ?? ?? 80 7E 30 02 75 7A", pick: Pick::Rel { disp: 7, end: 11 } },
     ]),
     global("PED_POOL", 0xabb6918, "rooms", &[
         Sig { scope: Scope::Code, pattern: "41 8B 46 4C 48 3D FF FF 01 00 74 ?? 48 8B 0D ?? ?? ?? ??", pick: Pick::Rel { disp: 15, end: 19 } },
@@ -744,4 +821,17 @@ pub static ENTRIES: &[Entry] = &[
     global("GARAGE_STORED", 0xa9e9110, "tools", &[
         Sig { scope: Scope::Code, pattern: "48 8D 0D ?? ?? ?? ?? 48 89 05 ?? ?? ?? ?? 66 89 05 ?? ?? ?? ?? 66 89 05 ?? ?? ?? ??", pick: Pick::Rel { disp: 3, end: 7 } },
     ]),
+    one_model("STREAMING_TASKS_START", 0xca3370, Kind::Function),
+    one_model("UPDATE_TASKS", 0x99aad40, Kind::Global),
+    one_model("STREAMING_TASKS", 0x7455e68, Kind::Global),
+    one_model("ARCHETYPE_STORE", 0x76d5c60, Kind::Global),
+    one_model("ARCHETYPE_KEYS", 0x76d5cd0, Kind::Global),
+    one_model("FRAGMENT_STORE", 0xa92e8a0, Kind::Global),
+    one_model("DRAWABLE_STORE", 0xa92e7d0, Kind::Global),
+    one_model("DRAWABLE_VTABLE", 0x61fffd0, Kind::Vtable),
+    one_model("EFFECTS_BY_NAME", 0x8420aa0, Kind::Global),
+    one_model("EFFECT_BASE", 0xab83ec0, Kind::Global),
+    one_model("CLASS_SIGNATURES", 0x99a6b48, Kind::Global),
+    one_model("TYPE_FILE_STORE", 0x7c21ac8, Kind::Global),
+    one_model("RAY_FRAME_RECORDS", 0x84063d8, Kind::Global),
 ];

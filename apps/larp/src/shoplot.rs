@@ -47,7 +47,7 @@
 pub(crate) use super::copy::audit_stored_build;
 use super::copy::{self, Record};
 use super::{poll, settle, start_vehicle, DELETE_VEHICLE, FREEZE, GET_COORDS, HAS_MODEL_LOADED, MISSION_ENTITY, MODEL_RELEASE, REQUEST_MODEL};
-use crate::modaddr::Addr;
+use crate::modaddr::{Addr, vise};
 use crate::shop::call;
 use crate::shopconfig::{self, K};
 use crate::shopmoney::{money, Ask};
@@ -84,38 +84,41 @@ const STEP: f32 = 3.0;
 const ROW_STEP: f32 = 9.0;
 const PER_ROW: usize = 17;
 
-const IN_ANY_VEHICLE: Addr = Addr(0x4bf_5e90);
-const VEHICLE_USING: Addr = Addr(0x4bf_5050);
+const IN_ANY_VEHICLE: Addr = vise::PED::IS_PED_IN_ANY_VEHICLE;
+const VEHICLE_USING: Addr = vise::PED::GET_VEHICLE_PED_IS_USING;
 /// IS_PED_IN_VEHICLE (ped 2, vehicle 2, at get in, ..., ...).
-const PED_IN_VEHICLE: Addr = Addr(0x4bf_5fa0);
+const PED_IN_VEHICLE: Addr = vise::PED::IS_PED_IN_VEHICLE;
 /// GET_PED_IN_VEHICLE_SEAT (vehicle 2, seat; -1 the driver).
-const PED_IN_SEAT: Addr = Addr(0x4a8_5110);
+const PED_IN_SEAT: Addr = vise::VEHICLE::GET_PED_IN_VEHICLE_SEAT;
 /// TASK_LEAVE_ANY_VEHICLE (ped 2, delay, flags).
-const LEAVE_ANY_VEHICLE: Addr = Addr(0x44c_7440);
+const LEAVE_ANY_VEHICLE: Addr = vise::TASK::TASK_LEAVE_ANY_VEHICLE;
 /// GET_ENTITY_SPEED (entity 2) -> f32.
-const SPEED: Addr = Addr(0x3c0_a900);
-const SET_INVINCIBLE: Addr = Addr(0x3c1_4370);
+const SPEED: Addr = vise::ENTITY::GET_ENTITY_SPEED;
+const SET_INVINCIBLE: Addr = vise::ENTITY::SET_ENTITY_INVINCIBLE;
 /// SET_PARKED_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME (f32); IS_ENTITY_A_MISSION_ENTITY (entity 2).
-const PARKED_DENSITY: Addr = Addr(0x4a9_08c0);
-const IS_MISSION: Addr = Addr(0x3c0_d820);
-/// 0x0AAC99DD4E228B5E (inventory, GUID*): the item's personal-vehicle flag
+const PARKED_DENSITY: Addr = vise::VEHICLE::SET_PARKED_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME;
+const IS_MISSION: Addr = vise::ENTITY::IS_ENTITY_A_MISSION_ENTITY;
+/// INVENTORY::_INVENTORY_GET_ITEM_IS_NEW (inventory, GUID*): the item's personal-vehicle flag
 /// (FUN_143ea7a50: bit 0 of the item entry's +0x44; the phone's check).
-const IS_PERSONAL: Addr = Addr(0x3e8_a6a0);
+/// VISE calls this id _INVENTORY_GET_ITEM_IS_NEW; the bit it reads is the
+/// one the registration of a vehicle sets.
+const IS_PERSONAL: Addr = vise::INVENTORY::_INVENTORY_GET_ITEM_IS_NEW;
 /// TASK_ENTER_VEHICLE (ped 2, vehicle 2, timeout ms, seat, f32 speed, flags).
-const ENTER_VEHICLE: Addr = Addr(0x4bf_a020);
+const ENTER_VEHICLE: Addr = vise::TASK::TASK_ENTER_VEHICLE;
 /// SET_PED_INTO_VEHICLE (ped 2, vehicle 2, seat).
-const INTO_VEHICLE: Addr = Addr(0x4bf_8ea0);
+const INTO_VEHICLE: Addr = vise::PED::SET_PED_INTO_VEHICLE;
 /// SET_VEHICLE_AS_NO_LONGER_NEEDED (pointer to the handle).
-pub(in crate::shoprooms) const VEHICLE_RELEASE: Addr = Addr(0x3c1_3060);
-/// IS_THIS_MODEL_A_BOAT and its two neighbours (helicopter, plane).
-const KIND_QUESTIONS: [Addr; 3] = [Addr(0x4a8_97e0), Addr(0x4a8_98a0), Addr(0x4a8_9900)];
-const INVENTORY_OF_PED: Addr = Addr(0x3e8_a2d0);
-const SET_ITEM_FOR_ENTITY: Addr = Addr(0x3e9_0980);
+pub(in crate::shoprooms) const VEHICLE_RELEASE: Addr = vise::ENTITY::SET_VEHICLE_AS_NO_LONGER_NEEDED;
+/// IS_THIS_MODEL_A_BOAT and its two neighbours (helicopter, plane). VISE
+/// calls the third _IS_THIS_MODEL_A_JETSKI (see shop.rs).
+const KIND_QUESTIONS: [Addr; 3] = [vise::VEHICLE::IS_THIS_MODEL_A_BOAT, vise::VEHICLE::IS_THIS_MODEL_A_HELI, vise::VEHICLE::_IS_THIS_MODEL_A_JETSKI];
+const INVENTORY_OF_PED: Addr = vise::INVENTORY::_INVENTORY_GET_INVENTORY_ID_FROM_PED;
+const SET_ITEM_FOR_ENTITY: Addr = vise::INVENTORY::_SET_ITEM_FOR_ENTITY;
 const REMOVED: u32 = 0x2580_f5bb;
-const ENTITY_MODEL: Addr = Addr(0x3c0_a460);
+const ENTITY_MODEL: Addr = vise::ENTITY::GET_ENTITY_MODEL;
 /// CLEAR_PED_TASKS_IMMEDIATELY (ped 2, ...); SET_ENTITY_COORDS (entity 2, v3, ...).
-const CLEAR_NOW: Addr = Addr(0x44b_d5c0);
-const SET_COORDS: Addr = Addr(0x3c1_3760);
+const CLEAR_NOW: Addr = vise::TASK::CLEAR_PED_TASKS_IMMEDIATELY;
+const SET_COORDS: Addr = vise::ENTITY::SET_ENTITY_COORDS;
 
 fn dir(h: f32) -> [f32; 2] {
     let r = h.to_radians();
@@ -173,7 +176,7 @@ pub(super) struct Own {
     pub(super) parent: [u32; 4],
     pub(super) slot: u32,
     pub(super) data: Option<[u64; 14]>,
-    /// The personal-vehicle flag (0x0AAC99DD4E228B5E) it had.
+    /// The personal-vehicle flag (INVENTORY::_INVENTORY_GET_ITEM_IS_NEW) it had.
     pub(super) personal: bool,
 }
 

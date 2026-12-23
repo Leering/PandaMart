@@ -19,7 +19,7 @@
 //! Money in the stash is not in the accounts: without the mod it cannot be
 //! reached, and nothing else depends on it.
 
-use crate::modaddr::Addr;
+use crate::modaddr::{Addr, vise};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
@@ -34,8 +34,8 @@ use crate::shoprooms::{Extra, mm3};
 /// The rows' keys: this | the way's index in shopentry::WAYS.
 const ROW_KEY: u32 = 0x5354_4100;
 
-const GET_ENTITY_COORDS: Addr = Addr(0x3c0_9d00);
-const INVENTORY_ID_FROM_PED: Addr = Addr(0x3e8_a2d0);
+const GET_ENTITY_COORDS: Addr = vise::ENTITY::GET_ENTITY_COORDS;
+const INVENTORY_ID_FROM_PED: Addr = vise::INVENTORY::_INVENTORY_GET_INVENTORY_ID_FROM_PED;
 
 /// One home's stash: where the pile stands (the floor under its middle),
 /// the way its front faces (degrees, counter-clockwise from north) and
@@ -88,6 +88,8 @@ const SPOTS: &[Spot] = &[
     Spot { home: crate::shopentry::STAR_POINT, at: [-7442.29, 669.08, 6.67], face: 342.0, wide: false, deep: false, room: Some([0.72, 0.70, 0.46]) },
     // Under the study window, clear of the desk and bedroom doorway.
     Spot { home: crate::shopentry::CUBA_UPSTAIRS, at: [-1145.14, 208.61, 5.41], face: 280.0, wide: false, deep: false, room: Some([0.55, 0.75, 0.50]) },
+    Spot { home: crate::shopentry::STARFISH_MANSION, at: [579.14, 363.92, 3.77], face: 299.0, wide: false, deep: false, room: Some([0.85, 0.80, 0.55]) },
+    Spot { home: crate::shopentry::TALLALOKO_BUNGALOW, at: [-1956.26, 7040.14, 43.79], face: 17.0, wide: false, deep: false, room: Some([0.55, 0.75, 0.50]) },
 ];
 
 /// The stash spot of `home`: `LARP_STASH_SPOT=<key hex>:x,y,z,face,wide[,deep[,half width,front,back]]`
@@ -106,6 +108,23 @@ const STEPS: [u32; 3] = [10_000, 100_000, 1_000_000];
 const STEP_MS: u64 = 2500;
 const NEAR: f32 = 2.0;
 
+/// The line for an option, stash or take, and its amount.
+fn line_of((stash, amount): (bool, u32)) -> String {
+    format!("Hold Y   {} {}", if stash { "Stash" } else { "Take" }, money(i64::from(amount)))
+}
+
+/// The option of a line that was held, with `held` in the stash now. No more
+/// than that comes out of it.
+fn option_of(line: &str, held: i64) -> Option<(bool, u32)> {
+    let (what, amount) = line.strip_prefix("Hold Y   ")?.split_once(' ')?;
+    let amount: u32 = amount.strip_prefix('$')?.replace(',', "").parse().ok()?;
+    match what {
+        "Stash" => Some((true, amount)),
+        "Take" => u32::try_from(i64::from(amount).min(held)).ok().filter(|n| *n > 0).map(|n| (false, n)),
+        _ => None,
+    }
+}
+
 struct State {
     main: Option<u32>,
     amount: i64,
@@ -113,8 +132,6 @@ struct State {
     job: Option<(u64, bool, u32)>,
     /// The line's options and when the line started showing them.
     since: Option<u64>,
-    /// The option shown at each moment of the last 1.5 s (a hold is 0.6 s).
-    shown: Vec<(u64, Option<(bool, u32)>)>,
     notice: Option<(String, u64)>,
     /// The pile shown last (tier), to change props only when it changes.
     tier: Option<(u32, usize)>,
@@ -221,7 +238,7 @@ impl State {
     }
 }
 
-static STATE: Mutex<State> = Mutex::new(State { main: None, amount: 0, job: None, since: None, shown: Vec::new(), notice: None, tier: None, shown_props: 0 });
+static STATE: Mutex<State> = Mutex::new(State { main: None, amount: 0, job: None, since: None, notice: None, tier: None, shown_props: 0 });
 static NEXT_MS: AtomicU64 = AtomicU64::new(0);
 static STARTED: std::sync::OnceLock<Instant> = std::sync::OnceLock::new();
 
@@ -341,7 +358,6 @@ pub(crate) fn restore(lines: &[String]) {
     s.amount = 0;
     s.job = None;
     s.since = None;
-    s.shown.clear();
     s.notice = None;
     ship_spot(None);
     *PROMPT_AT.lock().unwrap_or_else(|e| e.into_inner()) = None;
@@ -396,9 +412,10 @@ fn fallback(name: &str) -> Size {
 /// Models the game offers the player as money or loot when he stands at
 /// them (run 174: "(Y) CASH" at the loose notes, "(Y) TREASURE" at the gold
 /// bar; run 188: "(Y) MARKED BILLS" at the tan strapped brick, which run
-/// 174's one frame of it missed: the prompt does not show every time). A
-/// pile never uses them.
-const LOOT: [&str; 7] = [
+/// 174's one frame of it missed: the prompt does not show every time; HomeScout
+/// 20261223-150257-008: "(Y) TREASURE" at the gold cups and the sun disc of a
+/// vault). A pile never uses them, and neither does the furniture of a house.
+pub(crate) const LOOT: [&str; 9] = [
     "prop_am_com_cash_pile_used_01a",
     "prop_am_com_cash_pile_used_02a",
     "prop_am_com_cash_pile_used_03a",
@@ -406,6 +423,8 @@ const LOOT: [&str; 7] = [
     "prop_am_excon_gold_bar_01a",
     "prop_am_com_cash_strap_bagged_04a",
     "prop_am_com_cash_strap_bagged_02a",
+    "prop_am_excon_gold_cup_01a",
+    "prop_am_excon_gold_sundisc_01a",
 ];
 
 /// The pile's models: the six the owner chose from run 174's close frames
@@ -618,7 +637,7 @@ fn place_pieces(pieces: &[Piece], size: &dyn Fn(&'static str) -> Size, spot: [f3
             // The box's footprint centre about the origin, turned with the piece.
             let (cx, cy) = rot(z.lo[0] + z.s[0] / 2.0, z.lo[1] + z.s[1] / 2.0, heading.to_radians());
             let (wx, wy) = rot(p.at[0], p.at[1], turn);
-            Extra { model: mm3(p.name), at: [spot[0] + wx - cx, spot[1] + wy - cy, spot[2] + p.at[2] - z.lo[2]], heading, nosnap: true, tilt: p.tilt }
+            Extra { model: mm3(p.name), at: [spot[0] + wx - cx, spot[1] + wy - cy, spot[2] + p.at[2] - z.lo[2]], heading, nosnap: true, tilt: p.tilt, ..Extra::PLAIN }
         })
         .collect()
 }
@@ -857,7 +876,6 @@ unsafe fn step(image: usize, handler: usize, now: u64) {
         // queued hold, then wait for Y to be released before offering a new one.
         if at_ship && ship_hold_blocked(menu::screen(), menu::phone(), menu::y_down(), s.since) {
             s.since = None;
-            s.shown.clear();
             *PROMPT_AT.lock().unwrap_or_else(|e| e.into_inner()) = None;
             crate::shopprompt::offer(Source::Stash, None);
             let _ = crate::shopprompt::pressed(Source::Stash);
@@ -867,13 +885,11 @@ unsafe fn step(image: usize, handler: usize, now: u64) {
         *PROMPT_AT.lock().unwrap_or_else(|e| e.into_inner()) = nearby.map(|(at, _)| at);
         if let Some(n) = s.notice.clone().filter(|n| now < n.1) {
             s.since = None;
-            s.shown.clear();
             crate::shopprompt::offer(Source::Stash, Some((d.unwrap_or(0.0), n.0)));
             return;
         }
         let Some(d) = d else {
             s.since = None;
-            s.shown.clear();
             let hint = ship.filter(|_| s.amount == 0).and_then(|at| empty_ship_hint(pos, at));
             crate::shopprompt::offer(Source::Stash, hint);
             return;
@@ -890,15 +906,13 @@ unsafe fn step(image: usize, handler: usize, now: u64) {
         }
         let since = *s.since.get_or_insert(now);
         let option = options[((now - since) / STEP_MS) as usize % options.len()];
-        s.shown.push((now, Some(option)));
-        s.shown.retain(|x| now < x.0 + 1500);
-        let line = if option.0 { format!("Hold Y   Stash {}", money(i64::from(option.1))) } else { format!("Hold Y   Take {}", money(i64::from(option.1))) };
-        crate::shopprompt::offer(Source::Stash, Some((d, line)));
+        crate::shopprompt::offer(Source::Stash, Some((d, line_of(option))));
         // Consume a queued press on arrival, but never apply a hold from a
         // previous location or the transfer notice to a newly offered option.
         if crate::shopprompt::pressed(Source::Stash) && now > since {
-            // The option that showed when the hold began (0.6 s ago).
-            let chosen = s.shown.iter().find(|x| now.saturating_sub(x.0) <= 700).and_then(|x| x.1).unwrap_or(option);
+            // The amount on the button for all of the hold, not the one that
+            // has come up since.
+            let Some(chosen) = crate::shopprompt::held_line(Source::Stash).and_then(|l| option_of(&l, s.amount)) else { return };
             let inventory = call(image + INVENTORY_ID_FROM_PED, &[me[0], me[1]])[0] as u32;
             let ask = if chosen.0 { Ask::Charge(chosen.1) } else { Ask::Income(chosen.1) };
             match crate::shopmoney::start(image, inventory, ask, if chosen.0 { "the stash (in)" } else { "the stash (out)" }) {
@@ -916,6 +930,20 @@ unsafe fn step(image: usize, handler: usize, now: u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What is on the button when Y goes down is moved, even when the next
+    /// amount has come up or the stash has less by then.
+    #[test]
+    fn a_hold_moves_the_amount_it_was_at() {
+        for option in [(true, 10_000), (true, 1_000_000), (false, 100_000), (false, 7)] {
+            assert_eq!(option_of(&line_of(option), 5_000_000), Some(option));
+        }
+        assert_eq!(option_of("Hold Y   Take $100,000", 40_000), Some((false, 40_000)));
+        assert_eq!(option_of("Hold Y   Stash $100,000", 40_000), Some((true, 100_000)));
+        for (line, held) in [("Hold Y   Take $100,000", 0), ("Counting the cash.", 9), ("Hold Y   Take", 9)] {
+            assert_eq!(option_of(line, held), None, "{line}");
+        }
+    }
 
     #[test]
     fn ship_prompt_tracks_frames_between_maker_ticks_and_expires() {
@@ -965,6 +993,20 @@ mod tests {
         assert!(empty_ship_hint([6., 0., 10.55], spot).is_none());
         assert!(empty_ship_hint([3.5, 0., 7.55], spot).is_none());
         assert!(empty_ship_hint([3.5, 0., 13.55], spot).is_none());
+    }
+
+    #[test]
+    fn new_main_home_buttons_keep_their_own_cash_corner_clear_of_the_exit() {
+        let choices = rows();
+        for (i, key) in [(37, crate::shopentry::STARFISH_MANSION), (38, crate::shopentry::TALLALOKO_BUNGALOW)] {
+            let action = ROW_KEY | i as u32;
+            assert_eq!(choices.iter().filter(|r| r.key == action).count(), 1);
+            assert_eq!(detail(action).unwrap().0, key);
+            let [x, y, _, _] = crate::shopentry::WAYS[i].inside();
+            let spots: Vec<_> = SPOTS.iter().filter(|p| p.home == key).collect();
+            assert_eq!(spots.len(), 1);
+            assert!((spots[0].at[0] - x).hypot(spots[0].at[1] - y) > NEAR);
+        }
     }
 
     #[test]

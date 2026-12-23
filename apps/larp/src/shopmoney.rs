@@ -69,15 +69,15 @@ pub(crate) mod buckme;
 pub(crate) mod daily;
 #[path = "shopvaultpay.rs"]
 pub(crate) mod vault;
-use crate::modaddr::Addr;
+use crate::modaddr::{Addr, internal, vise};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::time::Instant;
 
 use crate::shop::{Item, call, joaat};
 
-const COUNT_WITH_ITEMID: Addr = Addr(0x3e8_a820);
-const GUID_FROM_ITEMID: Addr = Addr(0x3e8_a200);
+const COUNT_WITH_ITEMID: Addr = vise::INVENTORY::_INVENTORY_GET_ITEM_QUANTITY_WITH_ITEMID;
+const GUID_FROM_ITEMID: Addr = vise::INVENTORY::INVENTORY_GET_GUID_FROM_ITEMID;
 /// The inventory's top item, where its collections and cash hang.
 const TOP_ITEM: u32 = 0x48c5_8e62;
 const TOP_SLOT: u32 = 0xa121_2100;
@@ -372,6 +372,10 @@ const CASH_SLOT: u32 = 0xf824_8dc6;
 const PRIMARY: u32 = 0x3389_4998;
 const PRIMARY_CAP: i64 = 85_000;
 const PRIMARY_CASH_SLOT: u32 = 0x81cc_2559;
+/// The title's bank count adds this account and its money display does not:
+/// $992,045,297 on screen beside $2 there (run 130), $999,874,951 beside
+/// $1,900 (runs 117 and 129).
+const UNSHOWN: u32 = 0x7215_1ac3;
 type Place = ([u32; 4], u32);
 
 fn shortfall(remaining: i64, available: i64) -> Option<String> {
@@ -404,6 +408,40 @@ struct Purse {
 }
 
 impl Purse {
+    fn unshown(&self, c: &Item) -> bool {
+        self.ids.contains(&(c.parent, UNSHOWN))
+    }
+
+    /// Money the game does not show is neither counted nor spent, or a price
+    /// could be paid without the display falling by it. The $1 change of a
+    /// charge still goes there when there is no other account.
+    fn leave_unshown(&mut self) {
+        let mine = std::mem::take(&mut self.mine);
+        self.mine = mine.into_iter().filter(|c| !self.unshown(c)).collect();
+        let (last, first) = std::mem::take(&mut self.into).into_iter().partition::<Vec<_>, _>(|c| self.unshown(c));
+        self.into = first.into_iter().chain(last).collect();
+    }
+
+    /// Where income may go, in turn: the wallet if he has no account.
+    fn income_into(&self) -> Vec<Item> {
+        let mut to: Vec<Item> = self.into.iter().copied().filter(|c| !self.unshown(c)).collect();
+        if to.is_empty() {
+            to.extend(self.wallet_cash());
+        }
+        to.retain(|c| self.can_receive(c));
+        to
+    }
+
+    /// The stacks the title takes, fullest first. Not the wallet: the title
+    /// refuses it as a named payer (run 116, code 0xc9ba8f18).
+    fn payers(&self, takes: &[[u32; 4]], frozen: &[[u32; 4]], skip: &[[u32; 4]]) -> Vec<Item> {
+        let mut usable: Vec<Item> = self.mine.iter().copied().filter(|c| c.count >= 3 && Some(c.guid) != self.wallet
+            && !frozen.contains(&c.guid) && !skip.contains(&c.guid)
+            && (!self.crowded(c) || takes.contains(&c.guid))).collect();
+        usable.sort_by_key(|c| std::cmp::Reverse(c.count));
+        usable
+    }
+
     // This is an upper bound. Native requests must leave two dollars per
     // stack. A confirmed, deferred BuckMe debit reserves its own dollar.
     fn available(&self, deferred: Option<(Item, i64)>) -> i64 {
@@ -461,7 +499,8 @@ impl Purse {
             return if self.confirmed { total(&self.mine) } else { self.pocket };
         }
         if !self.confirmed {
-            return shown.and_then(|[a, b]| a.checked_add(b)).unwrap_or(0).max(0);
+            // The second bucket is the account the display leaves out.
+            return shown.map_or(0, |[bank, _]| bank.max(0));
         }
         total(&self.mine) - self.pocket
     }
@@ -474,7 +513,7 @@ impl Purse {
     }
 
     fn wallet_only(&self) -> Option<Item> {
-        if self.mine.len() != 1 { return None; }
+        if self.mine.len() != 1 || self.into.iter().any(|c| self.unshown(c)) { return None; }
         self.wallet_cash()
     }
 
@@ -575,10 +614,10 @@ unsafe fn item_id(image: usize, inventory: u32, g: [u32; 4], cache: &mut Vec<([u
 /// entity, FUN_140b1ef00; each bucket's walk starts at the current
 /// character's root, FUN_142eb7690]. The addresses were first seen in a
 /// read-only reference's comment and checked in our own decompile (all11-13).
-const PLAYER_INFO: Addr = Addr(0xab5_6e38);
-const ENTITY_OF: Addr = Addr(0x50a_b0d0);
-const BUCKET_COUNT: Addr = Addr(0xb1_ef00);
-const BANK_FIGURE: Addr = Addr(0xb7_c910);
+const PLAYER_INFO: Addr = internal::PLAYER_INFO;
+const ENTITY_OF: Addr = internal::ENTITY_OF;
+const BUCKET_COUNT: Addr = internal::BUCKET_COUNT;
+const BANK_FIGURE: Addr = internal::BANK_FIGURE;
 const BUCKETS: [u32; 2] = [0x545a_a73a, 0x3cc9_bcdc];
 /// Their first bytes in this build (our Ghidra listing).
 const PROLOGUES: [(Addr, &[u8]); 3] = [
@@ -876,6 +915,7 @@ unsafe fn purse(image: usize, inventory: u32, all: &[Item]) -> Purse {
         }
         let mut result = Purse { confirmed: !only_wallet, into, mine, wallet: wallet.map(|w| w.guid), pocket: wallet.map_or(0, |w| w.count), ids: parents, crowded };
         result.restrict_fallback(all);
+        result.leave_unshown();
         result
     }
 }
@@ -1287,9 +1327,9 @@ pub(crate) unsafe fn raw_request(image: usize, inventory: u32, count: u32, charg
 pub(crate) unsafe fn request_end(image: usize, inventory: u32, id: u64) -> Option<(i32, u32)> {
     // SAFETY: the title's two lookups, which only read; on a script thread.
     unsafe {
-        let inventories = *((image + Addr(0xa92_2bd8)) as *const usize);
-        let find_inventory: extern "win64" fn(usize, u32) -> usize = std::mem::transmute(image + Addr(0xb4_4d50));
-        let find_request: extern "win64" fn(usize, u32) -> usize = std::mem::transmute(image + Addr(0xc3_8260));
+        let inventories = *((image + internal::INVENTORIES) as *const usize);
+        let find_inventory: extern "win64" fn(usize, u32) -> usize = std::mem::transmute(image + internal::FIND_INVENTORY);
+        let find_request: extern "win64" fn(usize, u32) -> usize = std::mem::transmute(image + internal::FIND_REQUEST);
         let inv = find_inventory(inventories, inventory);
         if inv == 0 {
             return None;
@@ -1309,13 +1349,13 @@ pub(crate) unsafe fn request_end(image: usize, inventory: u32, id: u64) -> Optio
 /// inventory object, its item map at +0x10, and FUN_145416470(map, key*)
 /// -> the item object [D: FUN_143ea7e90]: +0x18 count (i64), +0x38 the
 /// definition (+8 its item id).
-const INVENTORIES: Addr = Addr(0xa92_2bd8);
-const FIND_INVENTORY: Addr = Addr(0xb4_4d50);
-const FIND_ITEM: Addr = Addr(0x541_6470);
+const INVENTORIES: Addr = internal::INVENTORIES;
+const FIND_INVENTORY: Addr = internal::FIND_INVENTORY;
+const FIND_ITEM: Addr = internal::FIND_ITEM;
 const FIND_ITEM_PROLOGUE: [u8; 14] = [0x48, 0x83, 0x3a, 0x00, 0x74, 0x18, 0x48, 0x83, 0x7a, 0x08, 0x00, 0x49, 0x89, 0xd0];
-const COMMAND_LOCK: Addr = Addr(0xaad_44e0);
-const LOCK: Addr = Addr(0x4b40);
-const UNLOCK: Addr = Addr(0x4d9_dab0);
+const COMMAND_LOCK: Addr = internal::COMMAND_LOCK;
+const LOCK: Addr = internal::LOCK;
+const UNLOCK: Addr = internal::UNLOCK;
 
 fn read_u64(at: usize) -> Option<u64> {
     read(at, 8).map(|b| u64_at(&b, 0))
@@ -1707,11 +1747,8 @@ unsafe fn next_part(image: usize, inventory: u32, remaining: i64, tries: &mut u3
                 return send(c, tries);
             }
         }
-        // 2. The stacks the title takes, fullest first. Not the wallet: the
-        //    title refuses it as a named payer (run 116, code 0xc9ba8f18).
-        let mut usable: Vec<Item> = p.mine.iter().copied().filter(|c| c.count >= 3 && Some(c.guid) != p.wallet && !frozen.contains(&c.guid) && !skip.contains(&c.guid) && (!edited(c) || takes.contains(&c.guid))).collect();
-        usable.sort_by_key(|c| std::cmp::Reverse(c.count));
-        if let Some(c) = usable.first().copied() {
+        // 2. The stacks the title takes.
+        if let Some(c) = p.payers(&takes, &frozen, skip).first().copied() {
             return send(c, tries);
         }
         // 3. Those are spent: money of the edited stacks the title does not
@@ -1754,6 +1791,17 @@ unsafe fn next_part(image: usize, inventory: u32, remaining: i64, tries: &mut u3
         let to = Item { count: to.count + moved, ..to };
         send(to, tries)
     }
+}
+
+/// Pays what "Buy" was pressed for on the phone. The slip holds the price that
+/// stood there, so nothing else can be charged.
+///
+/// # Safety
+/// As [`start`].
+pub(crate) unsafe fn buy(image: usize, inventory: u32, slip: larp_hle::settings::shop::slip::Slip, who: &'static str) -> Result<u64, String> {
+    let price = u32::try_from(slip.price()).map_err(|_| UNAVAILABLE.to_owned())?;
+    // SAFETY: by contract.
+    unsafe { start(image, inventory, Ask::Charge(price), who) }
 }
 
 /// Asks the title for `ask` on behalf of `who` (for the log); the ticket to
@@ -1832,7 +1880,7 @@ pub(crate) unsafe fn start(image: usize, inventory: u32, ask: Ask, who: &'static
                 return Ok(id);
             }
             Ask::Income(amount) => {
-                let destinations: Vec<_> = p.into.iter().copied().filter(|c| p.can_receive(c)).collect();
+                let destinations = p.income_into();
                 if destinations.is_empty() {
                     return Err(if p.confirmed { "Your accounts are full." } else { AMBIGUOUS }.into());
                 }
@@ -2302,6 +2350,77 @@ mod payment_tests {
         };
         assert_eq!(outcome.why(), "the game cannot charge this balance");
         assert!(!outcome.charged());
+    }
+
+    /// The city save's accounts with these balances, as `purse` leaves them.
+    fn city(primary: i64, buckme: i64, edited: i64, unshown: i64) -> Purse {
+        let ids = [PRIMARY, buckme::ID, 0xdb44_180c, UNSHOWN];
+        let mut mine: Vec<_> = [primary, buckme, edited, unshown].into_iter().zip(1..).map(|(n, i)| cash(i, n)).collect();
+        let mut p = purse_for(vec![]);
+        p.ids = mine.iter().zip(ids).map(|(c, id)| (c.parent, id)).collect();
+        p.crowded = vec![(mine[2].parent, mine[2].slot)];
+        // Income goes to the fullest account first, the edited one last.
+        p.into = vec![mine[1], mine[3], mine[0], mine[2]];
+        p.into[..3].sort_by_key(|c| std::cmp::Reverse(c.count));
+        let w = Item { slot: CASH_SLOT, ..cash(9, 7_666) };
+        p.ids.push((w.parent, WALLET));
+        (p.wallet, p.pocket) = (Some(w.guid), w.count);
+        mine.push(w);
+        p.mine = mine;
+        p.leave_unshown();
+        p
+    }
+
+    #[test]
+    fn the_shown_balance_is_the_one_on_the_games_display() {
+        // Read off the screen: the save of the 22nd, run 130, and runs 117 and 129.
+        assert_eq!(city(3, 5_401, 974_478_353, 2).display(None), 974_483_757);
+        assert_eq!(city(3, 1, 992_045_293, 2).display(None), 992_045_297);
+        assert_eq!(city(34_952, 340_000, 999_499_999, 1_900).display(None), 999_874_951);
+        // The accounts are not certain: the title's first bucket alone.
+        let mut p = city(34_952, 340_000, 999_499_999, 1_900);
+        p.confirmed = false;
+        assert_eq!(p.display(Some([1_874_952, 1_900])), 1_874_952);
+    }
+
+    #[test]
+    fn a_charge_lowers_the_shown_balance_by_the_price() {
+        for unshown in [2, 1_900] {
+            for price in [1, 4_000, 100_000, 105_800] {
+                let mut p = city(500, 5_401, 100_000, unshown);
+                let before = p.display(None);
+                let takes = [p.mine[2].guid];
+                // As the title does it: the part and $1 from one stack, $1 back.
+                let mut left = price;
+                while left > 0 {
+                    let c = p.payers(&takes, &[], &[])[0];
+                    let back = p.give_into(&[]).unwrap();
+                    assert!(!p.unshown(&c) && !p.unshown(&back));
+                    let part = left.min(c.count - 2);
+                    p.mine.iter_mut().find(|x| x.guid == c.guid).unwrap().count -= part + 1;
+                    p.mine.iter_mut().find(|x| x.guid == back.guid).unwrap().count += 1;
+                    left -= part;
+                }
+                assert_eq!(before - p.display(None), price, "{unshown} {price}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_unshown_account_neither_pays_nor_is_paid() {
+        let p = city(500, 5_401, 100_000, 1_900);
+        // 99,998 + 5,399 + 498 and 7,664 in the wallet.
+        assert_eq!(p.available(None), 113_559);
+        assert_eq!(shortfall(113_560, p.available(None)).unwrap(), "Not enough money. You are $1 short.");
+        assert!(p.income_into().iter().all(|c| !p.unshown(c)));
+        assert_eq!(p.income_into()[0].count, 5_401);
+        // It is the only account left: change goes there, income to the wallet.
+        let mut p = p;
+        p.into.retain(|c| p.ids.contains(&(c.parent, UNSHOWN)));
+        p.mine.retain(|c| Some(c.guid) == p.wallet);
+        assert_eq!(p.give_into(&[]).unwrap().count, 1_900);
+        assert_eq!(p.income_into().iter().map(|c| c.count).collect::<Vec<_>>(), [7_666]);
+        assert!(p.wallet_only().is_none());
     }
 
     #[test]

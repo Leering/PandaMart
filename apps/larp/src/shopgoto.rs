@@ -31,7 +31,7 @@
 //! The garages' map points are CptnTrainer's map data (CC BY 4.0, upstream
 //! GTAVIMap); the item keys beside them are ours, matched by name (run 89).
 
-use crate::modaddr::Addr;
+use crate::modaddr::{Addr, internal, vise};
 use std::collections::HashMap;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -39,34 +39,34 @@ use std::time::Instant;
 
 use crate::shop::{Item, call, children, get_item};
 
-const GET_ENTITY_COORDS: Addr = Addr(0x3c0_9d00);
-const GET_ENTITY_HEADING: Addr = Addr(0x3c0_9ed0);
-const SET_ENTITY_COORDS: Addr = Addr(0x3c1_3760);
-const SET_ENTITY_HEADING: Addr = Addr(0x3c1_3b80);
-const GET_INTERIOR_FROM_ENTITY: Addr = Addr(0x3e8_5e00);
-const GET_INTERIOR_AT_COORDS: Addr = Addr(0x3e8_5d40);
-const INTERIOR_LOCATION: Addr = Addr(0x3e8_5eb0);
-const IS_VALID_INTERIOR: Addr = Addr(0x3e8_c660);
-const IS_INTERIOR_READY: Addr = Addr(0x3e8_bdf0);
-const REQUEST_COLLISION_AT_COORD: Addr = Addr(0x446_9e80);
-const INVENTORY_ID_FROM_PED: Addr = Addr(0x3e8_a2d0);
-const GUID_FROM_ITEMID: Addr = Addr(0x3e8_a200);
-const ITEM_INFO: Addr = Addr(0x3e8_cf10);
-const COUNT_WITH_ITEMID: Addr = Addr(0x3e8_a820);
-const COSTS_COUNT: Addr = Addr(0x3e8_d040);
+const GET_ENTITY_COORDS: Addr = vise::ENTITY::GET_ENTITY_COORDS;
+const GET_ENTITY_HEADING: Addr = vise::ENTITY::GET_ENTITY_HEADING;
+const SET_ENTITY_COORDS: Addr = vise::ENTITY::SET_ENTITY_COORDS;
+const SET_ENTITY_HEADING: Addr = vise::ENTITY::SET_ENTITY_HEADING;
+const GET_INTERIOR_FROM_ENTITY: Addr = vise::INTERIOR::GET_INTERIOR_FROM_ENTITY;
+const GET_INTERIOR_AT_COORDS: Addr = vise::INTERIOR::GET_INTERIOR_AT_COORDS;
+const INTERIOR_LOCATION: Addr = vise::INTERIOR::GET_INTERIOR_LOCATION_AND_NAMEHASH;
+const IS_VALID_INTERIOR: Addr = vise::INTERIOR::IS_VALID_INTERIOR;
+const IS_INTERIOR_READY: Addr = vise::INTERIOR::IS_INTERIOR_READY;
+const REQUEST_COLLISION_AT_COORD: Addr = vise::STREAMING::REQUEST_COLLISION_AT_COORD;
+const INVENTORY_ID_FROM_PED: Addr = vise::INVENTORY::_INVENTORY_GET_INVENTORY_ID_FROM_PED;
+const GUID_FROM_ITEMID: Addr = vise::INVENTORY::INVENTORY_GET_GUID_FROM_ITEMID;
+const ITEM_INFO: Addr = vise::ITEMDATABASE::ITEMDATABASE_FILLOUT_ITEM_INFO;
+const COUNT_WITH_ITEMID: Addr = vise::INVENTORY::_INVENTORY_GET_ITEM_QUANTITY_WITH_ITEMID;
+const COSTS_COUNT: Addr = vise::ITEMDATABASE::_ITEMDATABASE_GET_ACQUIRE_COSTS_COUNT;
 /// UNLOCK natives (item key, 0): bit 8, unlocked, visible.
-const UNLOCK_BIT8: Addr = Addr(0x44c_b810);
-const UNLOCKED: Addr = Addr(0x44c_b870);
-const VISIBLE: Addr = Addr(0x44c_b930);
+const UNLOCK_BIT8: Addr = vise::UNLOCK::UNLOCK_IS_UNLOCK_FLAG_SET;
+const UNLOCKED: Addr = vise::UNLOCK::UNLOCK_IS_UNLOCKED;
+const VISIBLE: Addr = vise::UNLOCK::UNLOCK_IS_VISIBLE;
 /// The blip pool's pointer [D: FUN_140c1c150]: +0 base, +8 stride u32,
 /// +0xc capacity, +0x10 count, +0x28 flags (u32 per slot), +0x30 mask.
-const BLIP_POOL: Addr = Addr(0x7bc_6828);
+const BLIP_POOL: Addr = internal::BLIP_POOL;
 /// The door table [D: FUN_140686700]: u32 group count, then at +8 the
 /// groups (0x110 bytes: 16 control bytes, 16 slots of key u64 + value u64).
-const DOOR_TABLE: Addr = Addr(0x7c2_2880);
+const DOOR_TABLE: Addr = internal::DOOR_TABLE;
 /// The item database's pointer: +0x18 items (0x40 bytes, key at +0),
 /// +0x20 count u16.
-const ITEM_DB: Addr = Addr(0xabb_9aa8);
+const ITEM_DB: Addr = internal::ITEM_DB;
 /// The inventory's top item and the property collections under it.
 const TOP_ITEM: u32 = 0x48c5_8e62;
 const TOP_SLOT: u32 = 0xa121_2100;

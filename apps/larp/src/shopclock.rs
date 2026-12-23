@@ -11,7 +11,7 @@
 //!   that time. The older names still work: `LARP_BUSINESS_CLOCK=<t>:<hours>|...`
 //!   and `LARP_EMPIRE_ADVANCE=<hours>@<t>|...`.
 
-use crate::modaddr::Addr;
+use crate::modaddr::{Addr, vise};
 use std::sync::Mutex;
 use std::time::Instant;
 
@@ -21,12 +21,12 @@ use crate::shop::call;
 /// GET_MILLISECONDS_PER_GAME_MINUTE (no argument), ADD_TO_CLOCK_TIME (h, m,
 /// s: three u32 cells) [D, M runs 104 and 180: the add moves the epoch
 /// exactly].
-const CLOCK_EPOCH: Addr = Addr(0x3cd_3220);
-const CLOCK_HOURS: Addr = Addr(0x3cd_0e10);
-const CLOCK_MINUTES: Addr = Addr(0x3cd_0e60);
-const CLOCK_DAY: Addr = Addr(0x3cd_0d70);
-const MS_PER_MINUTE: Addr = Addr(0x3cd_24f0);
-const ADD_TO_CLOCK: Addr = Addr(0x3cc_d6d0);
+const CLOCK_EPOCH: Addr = vise::CLOCK::_GET_SECONDS_SINCE_BASE_YEAR;
+const CLOCK_HOURS: Addr = vise::CLOCK::GET_CLOCK_HOURS;
+const CLOCK_MINUTES: Addr = vise::CLOCK::GET_CLOCK_MINUTES;
+const CLOCK_DAY: Addr = vise::CLOCK::GET_CLOCK_DAY_OF_MONTH;
+const MS_PER_MINUTE: Addr = vise::CLOCK::GET_MILLISECONDS_PER_GAME_MINUTE;
+const ADD_TO_CLOCK: Addr = vise::CLOCK::ADD_TO_CLOCK_TIME;
 
 /// The in-game time.
 #[derive(Clone, Copy, Debug)]

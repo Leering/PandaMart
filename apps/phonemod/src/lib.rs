@@ -25,6 +25,10 @@ mod shop;
 mod shopbag;
 #[path = "../../larp/src/shopclock.rs"]
 mod shopclock;
+#[path = "../../larp/src/shopcircle.rs"]
+mod shopcircle;
+#[path = "../../larp/src/shopconcierge.rs"]
+mod shopconcierge;
 #[path = "../../larp/src/shopconfig.rs"]
 mod shopconfig;
 #[path = "../../larp/src/shopempire.rs"]
@@ -55,6 +59,8 @@ mod shopphonepage;
 mod shopphotos;
 #[path = "../../larp/src/phonegrid.rs"]
 mod phonegrid;
+#[path = "../../larp/src/titlecode.rs"]
+mod titlecode;
 #[path = "../../larp/src/memscan.rs"]
 mod memscan;
 #[path = "../../larp/src/shoprooms.rs"]
@@ -77,11 +83,15 @@ mod shopvoice;
 #[path = "../../larp/src/shopvalet.rs"]
 mod shopvalet;
 
+#[cfg(windows)]
+mod folders;
 mod front;
 #[cfg(target_os = "linux")]
 mod pengvin;
 #[cfg(windows)]
 mod vicehook;
+#[cfg(windows)]
+mod viseplugin;
 mod world;
 #[cfg(windows)]
 mod xinput;
@@ -102,6 +112,7 @@ extern "system" fn DllMain(module: HINSTANCE, reason: u32, _: *mut c_void) -> i3
     if reason == DLL_PROCESS_ATTACH {
         // SAFETY: our own module handle.
         unsafe { DisableThreadLibraryCalls(module) };
+        viseplugin::attached();
         front::attach(module as usize);
     }
     1

@@ -7,19 +7,19 @@ use super::{
     PropState, SET_ENTITY_COORDS_NO_OFFSET, SET_ENTITY_ROTATION, STATE, call, dist, mm3, place,
     unplace,
 };
-use crate::modaddr::Addr;
+use crate::modaddr::{Addr, vise};
 use crate::shop::joaat;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 // Local VISE streaming-physics-ai reference and SHVI natives_full.hpp:
 // GET_ENTITY_BONE_INDEX_BY_NAME(entity 2, name hash), then
 // GET_WORLD_POSITION_OF_ENTITY_BONE(entity 2, index) -> packed Vec3.
-pub(super) const BONE_INDEX: Addr = Addr(0x3c0_9b00);
-pub(super) const BONE_POSITION: Addr = Addr(0x3c0_ccf0);
-const IS_ATTACHED: Addr = Addr(0x3c0_dc90);
-const COLLISION_DISABLED: Addr = Addr(0x3c0_9ca0);
-const SET_COLLISION: Addr = Addr(0x3c1_34d0);
-const GET_ROTATION: Addr = Addr(0x3c0_a7b0);
+pub(super) const BONE_INDEX: Addr = vise::ENTITY::GET_ENTITY_BONE_INDEX_BY_NAME;
+pub(super) const BONE_POSITION: Addr = vise::ENTITY::GET_WORLD_POSITION_OF_ENTITY_BONE;
+const IS_ATTACHED: Addr = vise::ENTITY::IS_ENTITY_ATTACHED;
+const COLLISION_DISABLED: Addr = vise::ENTITY::GET_ENTITY_COLLISION_DISABLED;
+const SET_COLLISION: Addr = vise::ENTITY::SET_ENTITY_COLLISION;
+const GET_ROTATION: Addr = vise::ENTITY::GET_ENTITY_ROTATION;
 const BAR: &str = "prop_am_barbell_benchpress_castiron_01a";
 // At rest the shared grip reads 13.5 cm above the prop origin. The
 // visible shaft must pass through that grip when off the rack as well.

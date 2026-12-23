@@ -1,5 +1,5 @@
 //! Staff (owner: "Npc servants"; the cruise ship's crew): people the mod
-//! keeps at fixed posts while the player is near, each with a calm standing
+//! keeps near their posts while the player is near, each with a calm standing
 //! scenario and maybe a service line. A home's housekeeper (every home but the
 //! trailer: its Customize page, fixture group "staff"; room service in the
 //! motels), the condo's cook and the penthouse's butler appear inside that home
@@ -13,7 +13,7 @@
 use std::sync::Mutex;
 
 use super::{Rooms, call, mm3, place, read, token_of, u64_at, unplace, with_program, TASK_PIN, TASK_UNPIN};
-use crate::modaddr::Addr;
+use crate::modaddr::{Addr, vise};
 
 /// When a post is staffed: while he is in the home's room, or while he is
 /// within NEAR_POST of it.
@@ -54,8 +54,12 @@ mod petspots;
 #[path = "shoppetspace.rs"]
 mod space;
 pub(super) use space::PetSearch;
+pub(super) use space::guest_clear;
 #[path = "shopetpassive.rs"]
 mod passive;
+pub(super) use passive::live as our_ped;
+#[path = "shophomelife.rs"]
+mod life;
 
 pub(crate) fn pets_ready(image: usize) -> bool {
     passive::available(image) && space::available(image)
@@ -107,7 +111,8 @@ impl Post {
         // Same table and floor snap as the living-room lamp in Vice Seven.
         let [x, y, floor, heading] = self.at;
         super::Extra { model: mm3("prop_am_table_side_02a"), at: [x, y, floor + 0.10],
-            heading, nosnap: false, tilt: 0.0 }
+            heading, nosnap: false, tilt: 0.0,
+            ..super::Extra::PLAIN }
     }
 
     /// Do not request the bird until this home's actual stand is in place.
@@ -149,7 +154,7 @@ static POSTS: std::sync::LazyLock<Vec<Post>> = std::sync::LazyLock::new(|| {
 /// staff in the trailer, a cook (the formal kitchen staff, run 733) in the condo
 /// only (the penthouse's and the beach house's were dropped: a cook bought there
 /// has no post, so nobody is made and the flag is left as it is).
-const STAFF_POSTS: [Post; 20] = [
+const STAFF_POSTS: [Post; 22] = [
     // Key Lento House, revision 3 (R31): back inside at run 681's spot, facing east-north-east over the rug (at 30
     // the fridge's Eat took the Y in front of her, 736; on the porch she was outside the interior, 747).
     Post { who: "housekeeper", home: 0x2bfc_1c7d, groups: &["staff"], model: "s_f_x_aa_mansionstaffhousekeeper_00", at: [-2346.90, -5570.00, 3.43, 295.0], when: When::InHome, line: Some(("Hold Y   Have a meal", "You had a meal. Health restored.")) , scen: "stand_sweep_withpushbroom" },
@@ -185,6 +190,8 @@ const STAFF_POSTS: [Post; 20] = [
     Post { who: "housekeeper", home: crate::shopentry::SKY_LOFT, groups: &["staff"], model: "s_f_x_aa_mansionstaffhousekeeper_00", at: [-1026.28, -1008.69, 35.51, 200.0], when: When::InHome, line: Some(("Hold Y   Have a meal", "You had a meal. Health restored.")) , scen: "stand_sweep_withpushbroom" },
     Post { who: "housekeeper", home: crate::shopentry::STAR_POINT, groups: &["staff"], model: "s_f_x_aa_mansionstaffhousekeeper_00", at: [-7441.73, 669.36, 2.67, 60.0], when: When::InHome, line: Some(("Hold Y   Have a meal", "You had a meal. Health restored.")), scen: "stand_sweep_withpushbroom" },
     Post { who: "housekeeper", home: crate::shopentry::CUBA_UPSTAIRS, groups: &["staff"], model: "s_f_x_aa_mansionstaffhousekeeper_00", at: [-1143.42, 205.54, 5.41, 190.0], when: When::InHome, line: Some(("Hold Y   Have a meal", "You had a meal. Health restored.")), scen: "stand_sweep_withpushbroom" },
+    Post { who: "housekeeper", home: crate::shopentry::STARFISH_MANSION, groups: &["staff"], model: "s_f_x_aa_mansionstaffhousekeeper_00", at: [581.25, 365.50, 3.77, 29.0], when: When::InHome, line: Some(("Hold Y   Have a meal", "You had a meal. Health restored.")), scen: "stand_sweep_withpushbroom" },
+    Post { who: "housekeeper", home: crate::shopentry::TALLALOKO_BUNGALOW, groups: &["staff"], model: "s_f_x_aa_mansionstaffhousekeeper_00", at: [-1947.09, 7045.29, 43.79, 107.0], when: When::InHome, line: Some(("Hold Y   Have a meal", "You had a meal. Health restored.")), scen: "stand_sweep_withpushbroom" },
 ];
 
 /// A post near the player is staffed within this distance (flat) and height.
@@ -196,18 +203,18 @@ const NEAR: f32 = 1.4;
 
 /// mm3("System.Threading.Tasks.Task`1<RSGS.Core.Ped>").
 const PED_TASK: u64 = 0x50c4_00f3_3d4a_0d55;
-const CREATE_PED: Addr = Addr(0x4bc_8dc0);
-const DELETE_PED: Addr = Addr(0x4bc_9280);
-const DOES_EXIST: Addr = Addr(0x3c0_7510);
-const GET_COORDS: Addr = Addr(0x3c0_9d00);
-const SET_MISSION_ENTITY: Addr = Addr(0x3c1_2f00);
-const BLOCK_EVENTS: Addr = Addr(0x4bd_5cb0);
-const KEEP_TASK: Addr = Addr(0x4bd_95e0);
-const FLEE_ATTRIBUTES: Addr = Addr(0x4bd_8d60);
-pub(super) const SCENARIO_IN_PLACE: Addr = Addr(0x44c_85f0);
-const INVINCIBLE: Addr = Addr(0x3c1_4370);
+const CREATE_PED: Addr = vise::PED::_CREATE_PED_OUTFIT;
+const DELETE_PED: Addr = vise::PED::DELETE_PED;
+const DOES_EXIST: Addr = vise::ENTITY::DOES_ENTITY_EXIST;
+const GET_COORDS: Addr = vise::ENTITY::GET_ENTITY_COORDS;
+const SET_MISSION_ENTITY: Addr = vise::ENTITY::SET_ENTITY_AS_MISSION_ENTITY;
+const BLOCK_EVENTS: Addr = vise::PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS;
+const KEEP_TASK: Addr = vise::PED::SET_PED_KEEP_TASK;
+const FLEE_ATTRIBUTES: Addr = vise::PED::SET_PED_FLEE_ATTRIBUTES;
+pub(super) const SCENARIO_IN_PLACE: Addr = vise::TASK::TASK_START_SCENARIO_IN_PLACE_HASH;
+const INVINCIBLE: Addr = vise::ENTITY::SET_ENTITY_INVINCIBLE;
 /// SET_ENTITY_HEADING (entity 2, degrees).
-const SET_HEADING: Addr = Addr(0x3c1_3b80);
+const SET_HEADING: Addr = vise::ENTITY::SET_ENTITY_HEADING;
 
 fn f(v: f32) -> u64 {
     u64::from(v.to_bits())
@@ -261,10 +268,12 @@ fn report(rows: &[(u32, bool, u32)]) -> Option<String> {
     })
 }
 
+#[cfg_attr(test, derive(Default))]
 struct Staff {
     post: usize,
     variant: Option<usize>,
     watch: passive::Watch,
+    routine: life::Routine,
     failed: bool,
     same_room: bool,
     task: Option<(usize, [u64; 4], u64)>,
@@ -312,8 +321,8 @@ static STAFF: Mutex<Vec<Staff>> = Mutex::new(Vec::new());
 
 /// IS_PED_USING_ANY_SCENARIO (ped 2, 0) and _GET_SCENARIO_TYPE_OF_POINT_PED_IS_USING
 /// (ped 2) -> type (the rooms' scenario watch).
-pub(super) const USING_SCENARIO: Addr = Addr(0x445_fc30);
-const SCENARIO_TYPE_USED: Addr = Addr(0x445_f1e0);
+pub(super) const USING_SCENARIO: Addr = vise::PED::IS_PED_USING_ANY_SCENARIO;
+const SCENARIO_TYPE_USED: Addr = vise::TASK::_GET_SCENARIO_TYPE_OF_POINT_PED_IS_USING;
 
 /// The scenario sweep (design\ANIMATIONS.md 6.1): which, who, when it began,
 /// the step and what was logged of it.
@@ -413,6 +422,7 @@ pub(crate) fn line(pos: [f32; 3]) -> Option<(f32, String, Option<usize>)> {
             (d < NEAR && (at[2] - pos[2]).abs() < 2.0).then(|| (d, text.to_owned(), Some(s.post)))
         })
         .min_by(|a, b| a.0.total_cmp(&b.0))
+        .or_else(|| life::greeting(&staff))
 }
 
 /// Whether `e` is one of the staff made now (a private room's people
@@ -437,6 +447,7 @@ pub(super) fn is_mod_actor(ped: [u64; 2]) -> bool {
 pub(super) fn other_mod_actor(ped: [u64; 2]) -> bool {
     ped == [0; 2]
         || is_staff(ped)
+        || super::social::is_ours(ped)
         || super::guards::is_mod_actor(ped)
         || super::islandcouriers::is_courier(ped)
         || super::islandsecurity::is_guard(ped)
@@ -467,7 +478,7 @@ fn wanted(s: &Rooms, pos: [f32; 3], slots: &mut [Option<usize>;5]) -> Vec<usize>
             // Once he is inside, not while the door's room loads (run 741: the
             // condo's two made 0.6 s before it was entered were not drawn).
             When::InHome if p.is_pet() => owned == Some(p.home) && p.variant(slots).is_some(),
-            When::InHome => inside == Some(p.home),
+            When::InHome => owned == Some(p.home),
             When::Near => ((p.at[0] - pos[0]).powi(2) + (p.at[1] - pos[1]).powi(2)).sqrt() < NEAR_POST && (p.at[2] - pos[2]).abs() < NEAR_POST_UP,
         })
         .filter(|(_, p)| p.is_pet() || p.groups.iter().all(|g| super::has_fixture(p.home, g)) && (p.home != CRUISE || super::cruise::owned()))
@@ -590,8 +601,8 @@ pub(super) unsafe fn tick(image: usize, me: [u64; 2], s: &mut Rooms, now: u64) {
                 st.checked = true;
                 let e = st.entity;
                 let (hers, his) = (call(image + super::GET_INTERIOR_FROM_ENTITY, &[e[0], e[1]])[0] as u32, call(image + super::GET_INTERIOR_FROM_ENTITY, &[me[0], me[1]])[0] as u32);
+                st.same_room = hers == his && his != 0;
                 if p.is_pet() {
-                    st.same_room = hers == his && his != 0;
                     let at = unplace(&call(image + GET_COORDS, &[e[0], e[1], 1]));
                     tracing::info!("home pet: {} in {:08x} at ({:.2} {:.2} {:.2}) interior {hers:#x} player {his:#x}", who, p.home, at[0], at[1], at[2]);
                 }
@@ -652,6 +663,7 @@ pub(super) unsafe fn tick(image: usize, me: [u64; 2], s: &mut Rooms, now: u64) {
                 sweep(image, st.entity, p);
             }
         }
+        life::tick(image, me, pos, s, &mut staff, now);
         trial::record(&staff,slots[4],released);
         // A press can land a tick after the player leaves the room.
         if let Some(post) = PRESSED.lock().unwrap_or_else(|e| e.into_inner()).take() {
@@ -684,7 +696,11 @@ pub(super) unsafe fn tick(image: usize, me: [u64; 2], s: &mut Rooms, now: u64) {
         let Some((post, at)) = want.iter().find_map(|&i| {
             if staff.iter().any(|st| st.post == i) { return None; }
             let p = &POSTS[i];
-            if !p.is_pet() { return Some((i, p.at)); }
+            if !p.is_pet() {
+                if p.when == When::InHome && !space::post_clear(p) { return None; }
+                return Some((i, p.at));
+            }
+            if life::walking(&staff) { return None; }
             let id = p.variant(&slots)?;
             if !pets_ready(image) { return None; }
             let index = s.pet_search.candidate(p, id, now)?;
@@ -700,7 +716,7 @@ pub(super) unsafe fn tick(image: usize, me: [u64; 2], s: &mut Rooms, now: u64) {
         let model = variant.map_or(p.model,shoppets::model);
         let Some((task, holder)) = ask(image, maker, mm3(model), at) else { return };
         if variant.is_some() { s.pet_search.placed(p); }
-        staff.push(Staff { post, variant, watch: passive::Watch::default(), failed:false, same_room:false, task: Some((task, holder, now)), entity: [0; 2], set_up: false, thread: maker.thread, at: variant.map(|_| [at[0], at[1], at[2]]), set_at: 0, checked: false, retry_at: None, redo: false, idle_checked: 0 });
+        staff.push(Staff { post, variant, watch: passive::Watch::default(), routine: life::Routine::default(), failed:false, same_room:false, task: Some((task, holder, now)), entity: [0; 2], set_up: false, thread: maker.thread, at: variant.map(|_| [at[0], at[1], at[2]]), set_at: 0, checked: false, retry_at: None, redo: false, idle_checked: 0 });
         tracing::info!("staff: the {} asked ({}) at ({:.2} {:.2} {:.2})", variant.map_or(p.who,shoppets::name), model, at[0], at[1], at[2]);
     }
 }
@@ -781,7 +797,7 @@ mod tests {
 
     #[test]
     fn pet_spots_are_home_only_and_never_offer_human_interactions() {
-        assert_eq!(macaw_stands().count(), 5);
+        assert_eq!(macaw_stands().count(), 6);
         for p in POSTS.iter().filter(|p| p.is_pet()) {
             assert!(p.when == When::InHome && p.line.is_none() && p.scen.is_empty());
             assert!(p.at.iter().all(|v| v.is_finite()));
@@ -809,7 +825,9 @@ mod tests {
         // design\staff.txt: a housekeeper in every home but the trailer, cooks
         // in the condo only (revision 3).
         let homes: Vec<u32> = POSTS.iter().filter(|p| p.when == When::InHome && p.groups == ["staff"]).map(|p| p.home).collect();
-        assert_eq!(homes.len(), 14);
+        assert_eq!(homes.len(), 16);
+        assert!(homes.contains(&crate::shopentry::STARFISH_MANSION));
+        assert!(homes.contains(&crate::shopentry::TALLALOKO_BUNGALOW));
         assert!(has_place(crate::shopentry::BELVILLE, "staff"));
         assert!(!has_place(0x3bbf_01dd, "staff") && has_place(0x2bfc_1c7d, "staff") && !has_place(0x2bfc_1c7d, "fridge"));
         let cooks: Vec<u32> = POSTS.iter().filter(|p| p.groups == ["staff:cook"]).map(|p| p.home).collect();

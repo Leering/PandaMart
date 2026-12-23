@@ -1,7 +1,7 @@
 //! Cash reaches BuckMe only on a hold inside the vault. The save sampler owns
 //! both snapshots, so a save sees the same transfer on both sides.
 use super::{GET_ENTITY_COORDS, call, islandcouriers, unplace};
-use crate::modaddr::Addr;
+use crate::modaddr::{Addr, vise};
 use crate::shop::Item;
 use crate::shopempire::{self, IslandView};
 use crate::shopmoney::{money, vault};
@@ -9,7 +9,7 @@ use crate::shopprompt::{self, Source::IslandSafe};
 use larp_hle::settings::shop as menu;
 use std::sync::Mutex;
 
-const IN_ANY_VEHICLE: Addr = Addr(0x4bf_5e90);
+const IN_ANY_VEHICLE: Addr = vise::PED::IS_PED_IN_ANY_VEHICLE;
 
 fn distance([x, y, z]: [f32; 3]) -> Option<f32> {
     let [sx, sy, floor] = islandcouriers::SAFE;

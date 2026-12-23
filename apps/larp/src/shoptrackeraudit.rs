@@ -37,6 +37,7 @@ struct Audit {
     index: usize,
     step: Step,
     since: u64,
+    sample: Option<Vec<u32>>,
 }
 
 impl Audit {
@@ -46,7 +47,7 @@ impl Audit {
         let end = first.checked_add(count)?;
         let list = rows()?;
         if count == 0 || end > list.len() { return None; }
-        Some(Self { list, first, end, index: first, step: Step::Request, since: 0 })
+        Some(Self { list, first, end, index: first, step: Step::Request, since: 0, sample: None })
     }
 
     fn record(&mut self, status: &str, slot: u32, items: &[u32], deleted: bool) {
@@ -54,6 +55,7 @@ impl Audit {
         tracing::info!("tracker audit: row {} spec {:08x} name {} model {:016x} status {status} slot {slot:08x} items {} [{}] deleted {deleted}",
             self.index, row.spec, row.name, row.model, items.len(), hexes(items));
         self.index += 1;
+        self.sample = None;
         self.step = Step::Request;
         if self.index == self.end {
             tracing::info!("tracker audit: done {} {}", self.first, self.end - self.first);
@@ -105,15 +107,34 @@ impl Audit {
                     self.step = Step::Inspect(entity);
                 }
                 Step::Inspect(entity) => {
-                    if elapsed < 450 { return; }
+                    if elapsed < 300 || (self.sample.is_some() && elapsed < 650) { return; }
                     if call(image + DOES_EXIST, entity)[0] & 0xff == 0 ||
-                        call(image + super::super::GET_ENTITY_MODEL, entity)[0] as u32 != key as u32 {
+                        call(image + super::super::GET_ENTITY_MODEL, entity)[0] != key {
                         call(image + MODEL_RELEASE, &[key]);
                         self.record("mismatch", 0, &[], false);
                         return;
                     }
                     let items = items_on(image, *entity);
                     if items.is_empty() && elapsed < 1400 { return; }
+                    // Compare two settled samples. A streaming change warrants
+                    // another read before reporting missing parts.
+                    let mut sorted = items.clone();
+                    sorted.sort_unstable();
+                    let stable = self.sample.as_ref() == Some(&sorted);
+                    if !stable && elapsed < 1400 {
+                        self.sample = Some(sorted);
+                        return;
+                    }
+                    if image + ITEM_SLOT != 0 && image + PRESETS != 0 {
+                        let mut out = 0u64;
+                        call(image + PRESETS, &[entity[0], entity[1], &mut out as *mut u64 as u64]);
+                        let offered = array_u32(out);
+                        let slots: Vec<u32> = items.iter().map(|&part| {
+                            call(image + ITEM_SLOT, &[u64::from(part)])[0] as u32
+                        }).collect();
+                        tracing::info!("fleet audit: row {} stable {stable} slots [{}] presets [{}]",
+                            self.index, hexes(&slots), hexes(&offered));
+                    }
                     let slot = call(image + ITEM_IN_SLOT, &[entity[0], entity[1], u64::from(TRACKER)])[0] as u32;
                     let mut handle = *entity;
                     call(image + DELETE_VEHICLE, &[handle.as_mut_ptr() as u64]);

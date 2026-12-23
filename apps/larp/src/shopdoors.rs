@@ -1,12 +1,13 @@
 //! Owner access to the few streamed doors at owned homes. Match the registry
 //! to a live object first. Never call a door getter over a list of hashes.
 
+use crate::modaddr::{internal, vise};
 use super::{Addr, OBJECT_POOL, Pool, call, entity_place, pool_from, read, read_u64, u32_at, u64_at};
 use crate::shopentry::{BELVILLE, STAR_POINT};
 
-const DOOR_TABLE: Addr = Addr(0x7c2_2880);
-const REQUEST_DOOR_FLAGS: Addr = Addr(0x3cd_5ff0);
-const SET_DOOR_OPEN_RATIO: Addr = Addr(0x3cd_6e50);
+const DOOR_TABLE: Addr = internal::DOOR_TABLE;
+const REQUEST_DOOR_FLAGS: Addr = vise::OBJECT::_REQUEST_SET_DOOR_FLAGS;
+const SET_DOOR_OPEN_RATIO: Addr = vise::OBJECT::_SET_DOOR_OPEN_RATIO;
 pub(crate) const PENTHOUSE: u32 = 0x01c6_75fb;
 
 /// The pool side of the living floor (run 236). Do not extend the entire
@@ -140,7 +141,7 @@ struct Approach {
 /// The same registry layout as shopgoto's door survey. Snapshot the matches
 /// before requesting any change; a door without a live handle is skipped.
 fn listed(image: usize, key: u32, opening: &[Approach]) -> Option<Vec<Door>> {
-    let pool = pool_from(OBJECT_POOL.0, read_u64(image + OBJECT_POOL)? as usize)?;
+    let pool = pool_from(OBJECT_POOL.key(), read_u64(image + OBJECT_POOL)? as usize)?;
     let head = read(image + DOOR_TABLE, 16)?;
     let groups = u32_at(&head, 0) as usize;
     if !(1..=4096).contains(&groups) {

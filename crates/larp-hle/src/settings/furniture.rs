@@ -1,7 +1,10 @@
 //! The phone hands off to the layout editor on the script thread. Keep one
 //! copy of the held axes and collect button edges between script ticks.
+#[path = "architect_overlay.rs"]
+pub mod architect_overlay;
+
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{LazyLock, Mutex, MutexGuard};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use super::Screen;
@@ -120,6 +123,7 @@ struct Hint {
 enum Mode {
     Phone(u32, Option<ProductRequest>),
     Editing,
+    Architect,
     Closing,
 }
 
@@ -131,6 +135,8 @@ struct Session {
     sample: Option<Instant>,
     input: Input,
     hint: Option<Hint>,
+    pending_plan: Option<architect_overlay::Floorplan>,
+    plan: Option<Arc<architect_overlay::Floorplan>>,
 }
 
 impl Session {
@@ -144,11 +150,17 @@ impl Session {
             sample: None,
             input: Input::default(),
             hint: None,
+            pending_plan: None,
+            plan: None,
         }
     }
 
     fn historical(&self, stamp: Option<u64>) -> bool {
         matches!((stamp, self.stamp), (Some(t), Some(last)) if t.wrapping_sub(last) >= 1u64 << 63)
+    }
+
+    fn editor_keys(&self, now: Instant) -> bool {
+        now < self.until && matches!(self.mode, Mode::Architect | Mode::Editing | Mode::Closing)
     }
 
     fn finished(&self, now: Instant, buttons: u32, stamp: Option<u64>) -> bool {
@@ -174,7 +186,7 @@ impl Session {
                 _ => 0,
             };
         }
-        if self.mode == Mode::Editing {
+        if matches!(self.mode, Mode::Editing | Mode::Architect) {
             self.sample = Some(now);
             let [x, y] = stick;
             let len = x.hypot(y);
@@ -198,7 +210,7 @@ impl Session {
 
     fn take(&mut self, now: Instant) -> Input {
         let mut value = std::mem::take(&mut self.input);
-        if self.mode != Mode::Editing || now >= self.until {
+        if !matches!(self.mode, Mode::Editing | Mode::Architect) || now >= self.until {
             return Input::default();
         }
         if value.back {
@@ -248,6 +260,62 @@ fn start_request(key: u32, product: Option<ProductRequest>) {
     tracing::info!("furniture: edit requested for {key:#x}");
 }
 
+// A planning table can reuse the editor overlay and input filter without
+// requesting a furniture item, dismissing a phone or taking a live session.
+pub fn open_architect() -> bool {
+    if super::screen() != Screen::Away || super::phone() || super::chooser_on() {
+        return false;
+    }
+    let mut guard = session();
+    let now = Instant::now();
+    if guard.as_ref().is_some_and(|s| now < s.until) {
+        return false;
+    }
+    let mut s = Session::new(0, now);
+    s.mode = Mode::Architect;
+    s.held = u32::MAX; // Wait for release of the Y that opened the desk.
+    s.until = now + HEARTBEAT;
+    *guard = Some(s);
+    CAPTURE.store(true, Ordering::Release);
+    drop(guard);
+    super::note_y(false);
+    super::note_b(false);
+    true
+}
+
+pub fn architect_input() -> Option<Input> {
+    let mut guard = session();
+    let s = guard.as_mut()?;
+    let now = Instant::now();
+    if s.mode != Mode::Architect || now >= s.until { return None; }
+    s.until = now + HEARTBEAT;
+    Some(s.take(now))
+}
+
+pub fn close_architect() {
+    let mut guard = session();
+    if let Some(s) = guard.as_mut() && s.mode == Mode::Architect {
+        s.mode = Mode::Closing;
+        s.until = Instant::now() + RELEASE;
+        s.hint = None;
+        s.pending_plan = None;
+        s.plan = None;
+        drop(guard);
+        menu::hint();
+    }
+}
+
+pub fn architect_hint(title: String, detail: String, prompts: &'static [Prompt], valid: bool) {
+    let mut guard = session();
+    let Some(s) = guard.as_mut().filter(|s| s.mode == Mode::Architect) else {return};
+    let controls = prompts.iter().map(|(pad, _, verb)| format!("{pad}  {verb}")).collect::<Vec<_>>().join("   ");
+    let h = Hint { title, detail, controls, prompts, valid, catalog: None };
+    if s.commit_architect(h) {
+        drop(guard);
+        menu::hint();
+    }
+}
+
 /// Only the script thread, after the native phone has gone away.
 pub fn take_request() -> Option<(u32, Option<ProductRequest>)> {
     if !CAPTURE.load(Ordering::Acquire) || super::screen() != Screen::Away {
@@ -275,6 +343,7 @@ pub fn set_active(active: bool) {
     let now = Instant::now();
     if active {
         let s = guard.get_or_insert_with(|| Session::new(0, now));
+        if s.mode == Mode::Architect {return;}
         s.mode = Mode::Editing;
         s.until = now + HEARTBEAT;
         CAPTURE.store(true, Ordering::Release);
@@ -288,7 +357,7 @@ pub fn set_active(active: bool) {
 }
 
 pub fn take_input() -> Input {
-    session().as_mut().map(|s| s.take(Instant::now())).unwrap_or_default()
+    session().as_mut().filter(|s|s.mode==Mode::Editing).map(|s| s.take(Instant::now())).unwrap_or_default()
 }
 
 /// Some(buttons) when the editor owns this reading. Keep only the
@@ -319,31 +388,69 @@ pub(crate) fn capturing() -> bool {
     CAPTURE.load(Ordering::Acquire) && session().as_ref().is_some_and(|s| Instant::now() < s.until)
 }
 
+/// VODKA also passes mapped controller presses as raw gameplay keys.
+/// Leave phone transitions to the phone's own capture rules.
+pub(crate) fn editor_owns_keys() -> bool {
+    CAPTURE.load(Ordering::Acquire) && session().as_ref().is_some_and(|s| s.editor_keys(Instant::now()))
+}
+
 /// Controller, mapped keyboard key and verb. The DLL and legacy editor
 /// get their help text from the same actions as the current placement mode.
 pub type Prompt = (&'static str, &'static str, &'static str);
 
-#[derive(Clone, PartialEq, Eq, Debug)]
+/// Captured with the text so even a queued resize or delayed redraw uses
+/// the correct editor. The architect's desk has no drawing between edits.
+#[derive(Clone, PartialEq, Debug)]
+pub enum EditorOwner {
+    Furniture,
+    Architect(Option<Arc<architect_overlay::Floorplan>>),
+}
+
+#[derive(Clone, PartialEq, Debug)]
 pub struct EditorHud {
+    pub owner: EditorOwner,
     pub title: String,
     pub detail: String,
     pub prompts: &'static [Prompt],
     pub valid: bool,
 }
 
+impl Session {
+    fn commit_architect(&mut self, hint: Hint) -> bool {
+        // Cursor and door changes can leave the hint text unchanged.
+        let next = self.pending_plan.take();
+        let moved = self.plan.as_deref() != next.as_ref();
+        if !moved && self.hint.as_ref() == Some(&hint) {
+            return false;
+        }
+        if moved {
+            self.plan = next.map(Arc::new);
+        }
+        self.hint = Some(hint);
+        true
+    }
+
+    fn hud(&self, now: Instant) -> Option<EditorHud> {
+        if now >= self.until {
+            return None;
+        }
+        let owner = match self.mode {
+            Mode::Editing => EditorOwner::Furniture,
+            Mode::Architect => EditorOwner::Architect(self.plan.clone()),
+            _ => return None,
+        };
+        let h = self.hint.as_ref()?;
+        h.catalog.is_none().then(|| EditorHud {
+            owner, title: h.title.clone(), detail: h.detail.clone(), prompts: h.prompts, valid: h.valid,
+        })
+    }
+}
+
 pub fn hud() -> Option<EditorHud> {
     if !CAPTURE.load(Ordering::Acquire) {
         return None;
     }
-    let guard = session();
-    let s = guard.as_ref()?;
-    if Instant::now() >= s.until || s.mode != Mode::Editing {
-        return None;
-    }
-    let h = s.hint.as_ref()?;
-    h.catalog.is_none().then(|| EditorHud {
-        title: h.title.clone(), detail: h.detail.clone(), prompts: h.prompts, valid: h.valid,
-    })
+    session().as_ref()?.hud(Instant::now())
 }
 
 pub fn hint(title: String, detail: String, prompts: &'static [Prompt], valid: bool) {
@@ -464,7 +571,13 @@ pub(crate) fn panel() -> Option<Panel> {
             }
         }
     };
-    if let Some(h) = &s.hint {
+    if s.mode == Mode::Architect {
+        let h = s.hint.as_ref()?;
+        line(&h.title, Band::Title, Tone::Rgb(if h.valid { [114,235,143] } else { [255,116,113] }));
+        line(&h.detail, Band::Plain, Tone::Heading);
+        line(&h.controls, Band::Plain, Tone::Text);
+        line("Arrows   Enter (A)   Backspace (B)   X   F (Y)", Band::Plain, Tone::Dim);
+    } else if let Some(h) = &s.hint {
         if let Some(catalog) = &h.catalog {
             return Some(catalog_panel(h, catalog));
         }
@@ -483,6 +596,114 @@ pub(crate) fn panel() -> Option<Panel> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn queued_architect_hud_keeps_its_own_plan_through_desk_and_close() {
+        let now = Instant::now();
+        let mut s = Session::new(0, now);
+        s.mode = Mode::Architect;
+        let hint = || Hint {
+            title: "Living".into(),
+            detail: "Oak".into(),
+            controls: String::new(),
+            prompts: &[("A", "Enter", "Select")],
+            valid: true,
+            catalog: None,
+        };
+        let plan = |x| architect_overlay::Floorplan {
+            bounds: [-14., 0., 14., 18.],
+            level: 0,
+            count: 1,
+            landing: None,
+            stair_up: None,
+            stair_down: None,
+            rooms: vec![[-8., 4., -4., 8.]],
+            labels: vec![("Living", "Oak")],
+            cursor: [x, 6.],
+            active: None,
+            doors: vec![[-4., 6.]],
+            door_widths: vec![1.5],
+            invalid: false,
+            ..Default::default()
+        };
+        s.pending_plan = Some(plan(-6.));
+        assert!(s.hud(now).is_none());
+        assert!(s.commit_architect(hint()));
+        let drawing = s.hud(now).unwrap();
+        s.pending_plan = Some(plan(-6.));
+        assert!(!s.commit_architect(hint()));
+
+        // Another menu refresh can happen between publishing a cursor
+        // change and its hint. It must see the complete preceding frame.
+        s.pending_plan = Some(plan(-5.));
+        assert_eq!(s.hud(now).as_ref(), Some(&drawing));
+        assert!(s.commit_architect(hint()));
+        let moved = s.hud(now).unwrap();
+        assert_ne!(drawing, moved);
+
+        // A change on another storey can move a flight without a new
+        // cursor position or a new prompt on the current sheet.
+        let mut linked = plan(-5.);
+        let stair = |area| {
+            Some(architect_overlay::Stair {
+                area,
+                walk: [0., -1.],
+                steps: 18,
+            })
+        };
+        linked.count = 2;
+        linked.stair_up = stair([0.61, 3.11, 2.59, 9.35]);
+        s.pending_plan = Some(linked.clone());
+        assert!(s.commit_architect(hint()));
+        let right = s.hud(now).unwrap();
+        linked.stair_up = stair([-2.59, 3.11, -0.61, 9.35]);
+        s.pending_plan = Some(linked);
+        assert_eq!(s.hud(now).as_ref(), Some(&right));
+        assert!(s.commit_architect(hint()));
+        let left = s.hud(now).unwrap();
+        assert_ne!(left, right);
+
+        s.pending_plan = None;
+        assert_eq!(s.hud(now).as_ref(), Some(&left));
+        assert!(s.commit_architect(hint()));
+        let desk = s.hud(now).unwrap();
+        assert_eq!(desk.owner, EditorOwner::Architect(None));
+        assert!(s.hud(s.until).is_none());
+        s.mode = Mode::Closing;
+        assert!(s.hud(now).is_none());
+        s.mode = Mode::Editing;
+        assert_eq!(s.hud(now).unwrap().owner, EditorOwner::Furniture);
+        assert_eq!(drawing.owner, EditorOwner::Architect(Some(Arc::new(plan(-6.)))));
+        assert_eq!(moved.owner, EditorOwner::Architect(Some(Arc::new(plan(-5.)))));
+    }
+
+    #[test]
+    fn raw_editor_keys_follow_the_live_session_and_expire_on_release() {
+        let now = Instant::now();
+        let mut s = Session::new(0, now);
+        assert!(!s.editor_keys(now));
+        for mode in [Mode::Architect, Mode::Editing, Mode::Closing] {
+            s.mode = mode;
+            s.until = now + RELEASE;
+            assert!(s.editor_keys(now));
+            assert!(!s.editor_keys(s.until));
+        }
+        assert!(s.finished(now, 0, None));
+    }
+
+    #[test]
+    fn design_desk_consumes_the_entry_hold_and_prioritizes_back() {
+        let now = Instant::now();
+        let mut s = Session::new(0, now);
+        s.mode = Mode::Architect;
+        s.held = u32::MAX;
+        for (i, (buttons, pressed)) in [(Y, false), (0, false), (Y, true), (Y, false)].into_iter().enumerate() {
+            assert_eq!(s.poll(buttons, [0.; 2], Some(i as u64), now, Screen::Away), 0);
+            assert_eq!(s.take(now).catalog, pressed);
+        }
+        s.poll(B | RIGHT | A, [0.; 2], Some(4), now, Screen::Away);
+        assert_eq!(s.take(now), Input { back: true, ..Input::default() });
+    }
 
     #[test]
     fn pandakea_requests_only_the_active_destination_and_valid_catalog_items() {

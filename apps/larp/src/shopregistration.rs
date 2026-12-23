@@ -1,5 +1,6 @@
 //! Persistent registration belongs to the inventory item. My Vehicles can
 //! instantiate a new physical vehicle on each delivery or garage visit.
+use crate::modaddr::vise;
 use super::{Addr, Item, call, children, get_item, vehicle_data};
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -9,12 +10,13 @@ use std::sync::atomic::{AtomicU64, Ordering};
 // +0x24 byte is independent and must never change on an existing purchase.
 pub(super) const PARKED: u32 = 0x60;
 const PERSONAL: u32 = 0x860;
-pub(super) const IS_PERSONAL: Addr = Addr(0x3e8_a6a0);
-const IS_STOLEN: Addr = Addr(0x4a8_a8a0);
-const SET_OWNED: Addr = Addr(0x4a9_35a0);
-const SET_STOLEN: Addr = Addr(0x4a9_3af0);
-const ITEM_IN_SLOT: Addr = Addr(0x4a8_2780);
-const REMOVE_MOD_ITEM: Addr = Addr(0x4a8_cf40);
+// VISE's name for the personal-vehicle flag's reader (see shoplot.rs).
+pub(super) const IS_PERSONAL: Addr = vise::INVENTORY::_INVENTORY_GET_ITEM_IS_NEW;
+const IS_STOLEN: Addr = vise::VEHICLE::IS_VEHICLE_STOLEN;
+const SET_OWNED: Addr = vise::VEHICLE::SET_VEHICLE_HAS_BEEN_OWNED_BY_PLAYER;
+const SET_STOLEN: Addr = vise::VEHICLE::SET_VEHICLE_IS_STOLEN;
+const ITEM_IN_SLOT: Addr = vise::VEHICLE::_GET_CURRENT_MOD_ITEM_IN_SLOT_ON_VEHICLE;
+const REMOVE_MOD_ITEM: Addr = vise::VEHICLE::_REMOVE_MOD_ITEM_FROM_VEHICLE;
 const TRACKER_SLOT: u32 = super::joaat(b"tracker");
 // Five tiers recognized by the game, plus the aircraft item observed in
 // this same slot on the Jet, Nimbus and Shamal. Never remove a slot hash,
@@ -127,7 +129,7 @@ pub(crate) unsafe fn active_purchase(image: usize, inv: u32, spec: u32) -> Optio
 
 /// For irreversible operations accept only a confirmed parked purchase.
 /// An old item becomes eligible after the normal registration pass.
-pub(super) fn parked_purchase(item: Item, property: u32, data: &Data) -> bool {
+pub(crate) fn parked_purchase(item: Item, property: u32, data: &Data) -> bool {
     let Some(model) = crate::shopvalet::vehicle_model(item.id) else { return false };
     let car = Purchase { item, model, property, legacy: false };
     property != 0 && data[0] != 0 && data[4] >> 32 == u64::from(PARKED) && car.matches(item, data)
@@ -343,15 +345,23 @@ impl Watch {
         }
     }
 
-    /// # Safety
-    /// On the maker thread after reading the live handle's inventory tie.
-    pub(crate) unsafe fn delivered_boat(&self, image: usize, inv: u32, item: Guid, model: u64) -> Option<(Guid, u32)> {
-        if inv != self.inventory || !self.boats.pending() {
+    fn unique_purchase(&self, inv: u32, item: Guid, model: u64) -> Option<Purchase> {
+        if inv != self.inventory {
             return None;
         }
         let mut matches = self.cars.iter().filter(|p| p.tied(item, model));
-        let car = matches.next()?;
-        if matches.next().is_some() || car.property != 0 || !self.boats.expects(car.item.guid, car.item.id) {
+        let &car = matches.next()?;
+        matches.next().is_none().then_some(car)
+    }
+
+    /// # Safety
+    /// On the maker thread after reading the live handle's inventory tie.
+    pub(crate) unsafe fn delivered_boat(&self, image: usize, inv: u32, item: Guid, model: u64) -> Option<(Guid, u32)> {
+        if !self.boats.pending() {
+            return None;
+        }
+        let car = self.unique_purchase(inv, item, model)?;
+        if car.property != 0 || !self.boats.expects(car.item.guid, car.item.id) {
             return None;
         }
         // SAFETY: as live(), including a fresh read of parent, item and serial.
@@ -359,23 +369,23 @@ impl Watch {
         matches!((d[4] >> 32) as u32, 0x800 | 0x820 | PERSONAL).then_some((car.item.guid, car.item.id))
     }
 
+    /// Register both stored and delivered purchases. Only a freshly verified
+    /// personal purchase may authorize a delivery repair.
+    ///
     /// # Safety
     /// On the script thread. The caller just verified the live handle's
     /// inventory tie belongs to the player's own inventory.
-    pub(crate) unsafe fn live(&mut self, image: usize, generation: u64, inv: u32, h: [u64; 2], item: Guid, model: u64, defer_tracker: bool) {
-        let mut matches = self.cars.iter().filter(|p| p.tied(item, model));
-        let Some(&car) = matches.next() else { return };
-        if matches.next().is_some() || inv != self.inventory {
-            return;
-        }
+    pub(crate) unsafe fn live(&mut self, image: usize, generation: u64, inv: u32, h: [u64; 2], item: Guid, model: u64, defer_tracker: bool) -> Option<(Guid, u32)> {
+        let car = self.unique_purchase(inv, item, model)?;
         // SAFETY: current matching inventory item, model, serial and handle.
         unsafe {
-            let Some(d) = car.current(image, inv) else { return };
+            let d = car.current(image, inv)?;
             if !crate::modsave::ready() || crate::modsave::generation() != generation {
-                return;
+                return None;
             }
             let g = car.item.guid;
-            if car.property == 0 {
+            let delivery = (car.property == 0).then_some((g, car.item.id));
+            if delivery.is_some() {
                 crate::shopvalet::observed(generation, inv, car.item.id, h, model);
             }
             let seen = self.live.iter().position(|v| v.0 == h && v.1 == g && v.2 == car.property);
@@ -388,11 +398,11 @@ impl Watch {
                 tracing::info!("shop registration: tracker {:08x}:{:08x} spec {:08x} {old:08x} -> {new:08x}", g[2], g[3], car.item.id);
             }
             if [IS_STOLEN, SET_OWNED, SET_STOLEN].iter().any(|&a| image + a == 0) {
-                return;
+                return delivery;
             }
             let before = call(image + IS_STOLEN, &h)[0] & 0xff != 0;
             if !before && seen.is_some() {
-                return;
+                return delivery;
             }
             call(image + SET_OWNED, &[h[0], h[1], 1]);
             if before {
@@ -401,6 +411,7 @@ impl Watch {
             let after = call(image + IS_STOLEN, &h)[0] & 0xff != 0;
             let storage = if car.property == 0 { "personal" } else { "garage" };
             tracing::info!("shop registration: live {:08x}:{:08x} spec {:08x} serial {:08x} flags {:08x} stolen {before} -> {after} storage {storage}", g[2], g[3], car.item.id, d[2] >> 32, d[4] >> 32);
+            delivery
         }
     }
 }
@@ -437,6 +448,20 @@ mod tests {
             tested += 1;
         }
         assert!(tested > 0);
+    }
+
+    #[test]
+    fn live_tie_requires_one_purchase_in_the_current_inventory() {
+        let (car, _) = record(0xe7f2_4dfc, 88);
+        let mut tie = car.item.guid;
+        tie[0] = 42;
+        let mut watch = Watch { inventory: 9, ..Default::default() };
+        assert!(watch.unique_purchase(9, tie, car.model).is_none());
+        watch.cars.push(car);
+        assert!(watch.unique_purchase(8, tie, car.model).is_none());
+        assert_eq!(watch.unique_purchase(9, tie, car.model).unwrap().item.guid, car.item.guid);
+        watch.cars.push(Purchase { property: 0, ..car });
+        assert!(watch.unique_purchase(9, tie, car.model).is_none());
     }
 
     #[test]

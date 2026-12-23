@@ -8,8 +8,8 @@
 //! - `vehicles[:from[:count]]`: the catalogue's vehicle rows (the shop's
 //!   list at run time, `vehicles.tsv` order: the rows whose key is
 //!   joaat("vehiclespec_<model>_base_spec_item")), from row `from` of them;
-//! - `buildings[:from[:count]]`: the garages and homes (the 30 property
-//!   rows), the businesses and the empire's operations;
+//! - `buildings[:from[:count]]`: the garages, homes, businesses and the
+//!   empire's operations;
 //! - `scout`: a picture of each photo spot with nothing in it.
 //!
 //! A vehicle is made with the title's VI_CREATE_VEHICLE_ASYNC (0x4a80260)
@@ -55,117 +55,117 @@
 //! layout and CptnTrainer's scriptspawn pin/unpin RVAs, AGPL-3.0 with
 //! attribution terms), copied here so this branch does not depend on it.
 
-use crate::modaddr::Addr;
+use crate::modaddr::{Addr, internal, vise};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Instant;
 
 use crate::shop::call;
 
-const GET_ENTITY_COORDS: Addr = Addr(0x3c0_9d00);
-const SET_ENTITY_COORDS: Addr = Addr(0x3c1_3760);
-const SET_ENTITY_COORDS_NO_OFFSET: Addr = Addr(0x3c1_36d0);
-const SET_ENTITY_HEADING: Addr = Addr(0x3c1_3b80);
-const GET_ENTITY_HEADING: Addr = Addr(0x3c0_9ed0);
+const GET_ENTITY_COORDS: Addr = vise::ENTITY::GET_ENTITY_COORDS;
+const SET_ENTITY_COORDS: Addr = vise::ENTITY::SET_ENTITY_COORDS;
+const SET_ENTITY_COORDS_NO_OFFSET: Addr = vise::ENTITY::SET_ENTITY_COORDS_NO_OFFSET;
+const SET_ENTITY_HEADING: Addr = vise::ENTITY::SET_ENTITY_HEADING;
+const GET_ENTITY_HEADING: Addr = vise::ENTITY::GET_ENTITY_HEADING;
 /// SET_ENTITY_ROTATION (entity 2, rot 2, order u32, bool) [D: INTERIORS.md].
 /// SET_ENTITY_HEADING did not turn a made vehicle (run 251: every one
 /// faced north, its rear to the camera). Its angles are RADIANS [M, run
 /// 252: a yaw of 140 turned the car to 140 rad = 101 degrees, and
 /// GET_ENTITY_HEADING read 1.77].
-const SET_ENTITY_ROTATION: Addr = Addr(0x3c1_4d00);
-const FREEZE_ENTITY_POSITION: Addr = Addr(0x3c0_8a00);
-const SET_ENTITY_VISIBLE: Addr = Addr(0x3c1_4f80);
-const SET_ENTITY_AS_MISSION_ENTITY: Addr = Addr(0x3c1_2f00);
-const DOES_ENTITY_EXIST: Addr = Addr(0x3c0_7510);
-const GET_ENTITY_MODEL: Addr = Addr(0x3c0_a460);
-const REQUEST_COLLISION_AT_COORD: Addr = Addr(0x446_9e80);
+const SET_ENTITY_ROTATION: Addr = vise::ENTITY::SET_ENTITY_ROTATION;
+const FREEZE_ENTITY_POSITION: Addr = vise::ENTITY::FREEZE_ENTITY_POSITION;
+const SET_ENTITY_VISIBLE: Addr = vise::ENTITY::SET_ENTITY_VISIBLE;
+const SET_ENTITY_AS_MISSION_ENTITY: Addr = vise::ENTITY::SET_ENTITY_AS_MISSION_ENTITY;
+const DOES_ENTITY_EXIST: Addr = vise::ENTITY::DOES_ENTITY_EXIST;
+const GET_ENTITY_MODEL: Addr = vise::ENTITY::GET_ENTITY_MODEL;
+const REQUEST_COLLISION_AT_COORD: Addr = vise::STREAMING::REQUEST_COLLISION_AT_COORD;
 /// SET_FOCUS_POS_AND_VEL (place 2, velocity 2) / CLEAR_FOCUS () [D: ph54]:
 /// the world streams around the boats' water spot while the player stays
 /// on land (run 252: a player put over the water swam, and the game's swim
 /// box showed in the pictures).
-const SET_FOCUS: Addr = Addr(0x446_a220);
-const CLEAR_FOCUS: Addr = Addr(0x445_c750);
+const SET_FOCUS: Addr = vise::STREAMING::SET_FOCUS_POS_AND_VEL;
+const CLEAR_FOCUS: Addr = vise::STREAMING::CLEAR_FOCUS;
 /// SET_ENTITY_INVINCIBLE (entity 2, bool) [D: ph54] (run 252: the player,
 /// held in the air behind the camera, was hurt: red edges and the health
 /// box in the pictures).
-const SET_ENTITY_INVINCIBLE: Addr = Addr(0x3c1_4370);
+const SET_ENTITY_INVINCIBLE: Addr = vise::ENTITY::SET_ENTITY_INVINCIBLE;
 /// Wanted level [D: ph55]: CLEAR_PLAYER_WANTED_LEVEL 0x3e83400 (ped 2),
 /// GET_PLAYER_WANTED_LEVEL 0x3e885a0 (ped 2), SET_MAX_WANTED_LEVEL 0x3e90b70
 /// (int), GET_MAX_WANTED_LEVEL 0x3e86760 (). Run 253: the player standing
 /// on the airport's apron got three stars after ~30 vehicles; the game then
 /// showed its map box and the stars in every picture, and police came.
-const CLEAR_WANTED: Addr = Addr(0x3e8_3400);
-const GET_WANTED: Addr = Addr(0x3e8_85a0);
-const SET_MAX_WANTED: Addr = Addr(0x3e9_0b70);
-const GET_MAX_WANTED: Addr = Addr(0x3e8_6760);
+const CLEAR_WANTED: Addr = vise::PLAYER::CLEAR_PLAYER_WANTED_LEVEL;
+const GET_WANTED: Addr = vise::PLAYER::GET_PLAYER_WANTED_LEVEL;
+const SET_MAX_WANTED: Addr = vise::PLAYER::SET_MAX_WANTED_LEVEL;
+const GET_MAX_WANTED: Addr = vise::PLAYER::GET_MAX_WANTED_LEVEL;
 /// HAS_MODEL_LOADED (model u64): run 253's riata was made and in place
 /// but not drawn when shot 1.5 s later.
-const HAS_MODEL_LOADED: Addr = Addr(0x446_95e0);
+const HAS_MODEL_LOADED: Addr = vise::STREAMING::HAS_MODEL_LOADED;
 /// GET_GROUND_Z (place 2, float out*, place out*) [D: handler 0x143e85910;
 /// it writes one float, run 98].
-const GROUND_Z: Addr = Addr(0x3e8_5910);
+const GROUND_Z: Addr = vise::MISC::GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD;
 /// GET_WATER_HEIGHT (place 2, float out*) [D: ph51 0x144a879a0].
-const WATER_HEIGHT: Addr = Addr(0x4a8_79a0);
-const GET_INTERIOR_AT_COORDS: Addr = Addr(0x3e8_5d40);
-const LOS_PROBE: Addr = Addr(0x446_2e00);
-const SHAPE_RESULT: Addr = Addr(0x445_f390);
-const PIN_INTERIOR: Addr = Addr(0x3e8_e980);
-const UNPIN_INTERIOR: Addr = Addr(0x3e9_2fc0);
-const IS_INTERIOR_READY: Addr = Addr(0x3e8_bdf0);
+const WATER_HEIGHT: Addr = vise::WATER::GET_WATER_HEIGHT;
+const GET_INTERIOR_AT_COORDS: Addr = vise::INTERIOR::GET_INTERIOR_AT_COORDS;
+const LOS_PROBE: Addr = vise::SHAPETEST::START_EXPENSIVE_SYNCHRONOUS_SHAPE_TEST_LOS_PROBE;
+const SHAPE_RESULT: Addr = vise::SHAPETEST::GET_SHAPE_TEST_RESULT;
+const PIN_INTERIOR: Addr = vise::INTERIOR::PIN_INTERIOR_IN_MEMORY;
+const UNPIN_INTERIOR: Addr = vise::INTERIOR::UNPIN_INTERIOR;
+const IS_INTERIOR_READY: Addr = vise::INTERIOR::IS_INTERIOR_READY;
 /// CLEAR_AREA (place 2, radius, flags u64) [D: ph51 0x143e82f40].
-const CLEAR_AREA: Addr = Addr(0x3e8_2f40);
-const PED_DENSITY: Addr = Addr(0x4bd_8960);
-const SCENARIO_DENSITY: Addr = Addr(0x4bd_b5e0);
-const AMBIENT_DENSITY: Addr = Addr(0x4bd_bd40);
-const VEHICLE_DENSITY: Addr = Addr(0x4a9_2990);
-const PARKED_DENSITY: Addr = Addr(0x4a9_08c0);
-const RANDOM_DENSITY: Addr = Addr(0x4a9_0fd0);
+const CLEAR_AREA: Addr = vise::MISC::CLEAR_AREA;
+const PED_DENSITY: Addr = vise::PED::SET_PED_DENSITY_MULTIPLIER_THIS_FRAME;
+const SCENARIO_DENSITY: Addr = vise::PED::SET_SCENARIO_PED_DENSITY_MULTIPLIER_THIS_FRAME;
+const AMBIENT_DENSITY: Addr = vise::PED::_SET_WANDERING_PED_DENSITY_MULTIPLIER_THIS_FRAME;
+const VEHICLE_DENSITY: Addr = vise::VEHICLE::SET_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME;
+const PARKED_DENSITY: Addr = vise::VEHICLE::SET_PARKED_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME;
+const RANDOM_DENSITY: Addr = vise::VEHICLE::SET_RANDOM_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME;
 /// VI_CREATE_VEHICLE_ASYNC: 12 block cells, token, task type [D: 0x144a80260
 /// -> 0x144ab82c0(&cells, cell 12, cell 13 as u32)].
-const CREATE_VEHICLE: Addr = Addr(0x4a8_0260);
+const CREATE_VEHICLE: Addr = vise::VEHICLE::_CREATE_VEHICLE_FROM_SETUP_ASYNC;
 /// DELETE_VEHICLE (pointer to the 2-cell handle) [D: ph50 0x144a80530].
-const DELETE_VEHICLE: Addr = Addr(0x4a8_0530);
+const DELETE_VEHICLE: Addr = vise::VEHICLE::DELETE_VEHICLE;
 /// SET_VEHICLE_ON_GROUND_PROPERLY (vehicle 2, bool, int, bool) -> bool [D: ph50].
-const VEHICLE_ON_GROUND: Addr = Addr(0x4a9_4020);
+const VEHICLE_ON_GROUND: Addr = vise::VEHICLE::SET_VEHICLE_ON_GROUND_PROPERLY;
 /// SET_VEHICLE_DIRT_LEVEL (vehicle 2, float) [D: ph51].
-const VEHICLE_DIRT: Addr = Addr(0x4a9_2aa0);
+const VEHICLE_DIRT: Addr = vise::VEHICLE::SET_VEHICLE_DIRT_LEVEL;
 /// GET_MODEL_DIMENSIONS (model u64, min*, max*) [D: ph50 0x143e867b0].
-const MODEL_DIMENSIONS: Addr = Addr(0x3e8_67b0);
+const MODEL_DIMENSIONS: Addr = vise::MISC::GET_MODEL_DIMENSIONS;
 /// IS_THIS_MODEL_A_BOAT / helicopter / plane (model u64) (shop.rs).
-const IS_BOAT: Addr = Addr(0x4a8_97e0);
-const IS_HELI: Addr = Addr(0x4a8_98a0);
-const IS_PLANE: Addr = Addr(0x4a8_9900);
+const IS_BOAT: Addr = vise::VEHICLE::IS_THIS_MODEL_A_BOAT;
+const IS_HELI: Addr = vise::VEHICLE::IS_THIS_MODEL_A_HELI;
+const IS_PLANE: Addr = vise::VEHICLE::_IS_THIS_MODEL_A_JETSKI;
 /// IS_MODEL_IN_CDIMAGE (model u64) (shoprooms.rs).
-const IS_MODEL_IN_CDIMAGE: Addr = Addr(0x446_99e0);
+const IS_MODEL_IN_CDIMAGE: Addr = vise::STREAMING::IS_MODEL_IN_CDIMAGE;
 /// Catalogue rows whose item name is not the model's (run 252: firetruk
 /// refused at once, status 7): the model names tried instead, first one
 /// the title has (scripthook-vi's model list [C]: "firetruk2" = Pumper).
 const ALIASES: [(&str, &[&str]); 2] = [("firetruk", &["firetruk2", "firetruk"]), ("submersible", &["submersible", "submersible2", "sub", "submarine"])];
-const CREATE_CAMERA: Addr = Addr(0x3cc_fe80);
-const SET_CAM_ACTIVE: Addr = Addr(0x3cd_64a0);
-const RENDER_SCRIPT_CAMS: Addr = Addr(0x3cd_5ee0);
-const SET_CAM_COORD: Addr = Addr(0x3cd_6540);
-const POINT_CAM_AT_COORD: Addr = Addr(0x3cd_5500);
-const SET_CAM_FOV: Addr = Addr(0x3cd_6640);
-const DESTROY_CAM: Addr = Addr(0x3cd_00e0);
+const CREATE_CAMERA: Addr = vise::CAMERA::CREATE_CAMERA;
+const SET_CAM_ACTIVE: Addr = vise::CAMERA::SET_CAM_ACTIVE;
+const RENDER_SCRIPT_CAMS: Addr = vise::CAMERA::RENDER_SCRIPT_CAMS;
+const SET_CAM_COORD: Addr = vise::CAMERA::SET_CAM_COORD;
+const POINT_CAM_AT_COORD: Addr = vise::CAMERA::POINT_CAM_AT_COORD;
+const SET_CAM_FOV: Addr = vise::CAMERA::SET_CAM_FOV;
+const DESTROY_CAM: Addr = vise::CAMERA::DESTROY_CAM;
 /// The running script's owner id [D: FUN_144f61e80(u32 out*); ph52/ph53]:
 /// 0 when the script on this thread may own nothing. CREATE_CAMERA goes
 /// through FUN_140a54d90, which then gives a null handler and the camera's
 /// registration (FUN_140d3b910) calls through it: so no camera without one.
-const SCRIPT_OWNER: Addr = Addr(0x4f6_1e80);
+const SCRIPT_OWNER: Addr = internal::SCRIPT_OWNER;
 /// joaat("default_scripted_camera") (scripthook-vi's script hash names).
 const SCRIPTED_CAMERA: u64 = 0x0192_86a9;
 /// SET_CLOCK_TIME (h, m, s, bool), PAUSE_CLOCK (bool, bool) [D: ph50].
-const SET_CLOCK_TIME: Addr = Addr(0x3cd_69a0);
-const PAUSE_CLOCK: Addr = Addr(0x3cd_53c0);
+const SET_CLOCK_TIME: Addr = vise::CLOCK::SET_CLOCK_TIME;
+const PAUSE_CLOCK: Addr = vise::CLOCK::PAUSE_CLOCK;
 /// SET_WEATHER_TYPE (hash, 4 bools, float, 2 bools) [D: ph50]; 0x614a1f91
 /// sunny (scripthook-vi's trainer list [C]).
-const SET_WEATHER_TYPE: Addr = Addr(0x3e9_20d0);
+const SET_WEATHER_TYPE: Addr = vise::MISC::SET_WEATHER_TYPE;
 const WEATHER_SUNNY: u64 = 0x614a_1f91;
-const THREAD_ID: Addr = Addr(0x446_8ff0);
-const SCRIPT_HASH: Addr = Addr(0x445_e0b0);
-const TASK_PIN: Addr = Addr(0x381_a110);
-const TASK_UNPIN: Addr = Addr(0x205_d410);
+const THREAD_ID: Addr = vise::SCRIPT::GET_ID_OF_THIS_THREAD;
+const SCRIPT_HASH: Addr = vise::SCRIPT::GET_HASH_OF_THIS_SCRIPT_NAME;
+const TASK_PIN: Addr = internal::TASK_PIN;
+const TASK_UNPIN: Addr = internal::TASK_UNPIN;
 /// MurmurHash3 of "System.Threading.Tasks.Task`1<RSGS.Core.Vehicle>"
 /// (scripthook-vi's NativeDB names the type [C]; phone-mod\tools\mm3.py).
 const VEHICLE_TASK: u64 = 0xb160_382e_3f59_ff92;
@@ -414,30 +414,12 @@ pub(crate) fn mm3(text: &str) -> u64 {
 #[derive(Clone)]
 struct Site {
     key: u32,
-    /// The picture's name after `bld-`: the key in hex, or `pt-<name>` for
-    /// a place whose row is not known.
+    /// The picture's name after `bld-` is the listing key in hex.
     file: String,
     name: String,
     at: [f32; 3],
     out: Option<f32>,
     inside: Option<[f32; 4]>,
-}
-
-/// The three garages of the 30 property rows that shopentry.rs has no way
-/// for (their shown name is only "Garage"): map points of CptnTrainer's map
-/// data (CC BY 4.0; shopgoto.rs POINTS). Persistence Road Garage is
-/// 846ae545 (its blip, FINDINGS.md run 91); Diablo Roofing and Pegassi
-/// Residences Garage are 1d285cdb / 3bb3ec12 in an order not known, so
-/// they are photographed under their place names (key 0).
-pub(crate) const LOOSE_GARAGES: [(u32, &str, [f32; 3]); 3] = [
-    (0x846a_e545, "Persistence Road Garage", [-1709.16, 2633.99, 14.01]),
-    (0, "Diablo Roofing", [-1364.96, -378.16, 4.17]),
-    (0, "Pegassi Residences Garage", [-2.88, -1002.5, 5.33]),
-];
-
-fn slug(name: &str) -> String {
-    let s: String = name.to_ascii_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
-    s.split('-').filter(|p| !p.is_empty()).collect::<Vec<_>>().join("-")
 }
 
 fn sites() -> Vec<Site> {
@@ -453,14 +435,9 @@ fn sites() -> Vec<Site> {
             }
             let inside = w.made.map(|_| w.inside());
             v.push(Site { key, file: format!("{key:08x}"), name, at: [door[0], door[1], door[2]], out: Some(door[3]), inside });
-        } else if let Some((_, n, at)) = LOOSE_GARAGES.iter().find(|(k, _, _)| *k == key) {
-            v.push(Site { key, file: format!("{key:08x}"), name: (*n).to_owned(), at: *at, out: None, inside: None });
         } else {
-            tracing::info!("photos: property row {key:08x} \"{name}\": no place known (Diablo Roofing or Pegassi Residences Garage, shot by place name)");
+            tracing::info!("photos: property row {key:08x} \"{name}\": no entrance known");
         }
-    }
-    for (k, n, at) in LOOSE_GARAGES.iter().filter(|g| g.0 == 0) {
-        v.push(Site { key: *k, file: format!("pt-{}", slug(n)), name: (*n).to_owned(), at: *at, out: None, inside: None });
     }
     for b in crate::business::BUSINESSES.iter() {
         // The spot's heading faces the building: out is the other way.
@@ -474,6 +451,37 @@ fn sites() -> Vec<Site> {
         v.push(Site { key, file: format!("{key:08x}"), name: op.name.to_owned(), at, out: None, inside: None });
     }
     v
+}
+
+#[test]
+fn each_pandamart_home_has_its_own_exterior_and_interior_shot() {
+    let buildings = sites();
+    for key in crate::shopentry::DEED_KEYS {
+        let w = crate::shopentry::WAYS.iter().find(|w| w.key == key).unwrap();
+        let [x, y, z, heading] = w.door();
+        let mut photos = buildings.iter().filter(|s| s.key == key);
+        let site = photos.next().unwrap();
+        assert_eq!(site.file, format!("{key:08x}"));
+        assert_eq!(site.at, [x, y, z]);
+        assert_eq!(site.out, Some(heading));
+        assert_eq!(site.inside, Some(w.inside()));
+        assert!(photos.next().is_none());
+    }
+}
+
+#[test]
+fn numbered_garages_get_one_keyed_photo_at_each_entrance() {
+    use crate::shopentry::{DIABLO_GARAGE, PEGASSI_GARAGE, PERSISTENCE_GARAGE, WAYS};
+    let buildings = sites();
+    for key in [DIABLO_GARAGE, PEGASSI_GARAGE, PERSISTENCE_GARAGE] {
+        let [x, y, z, heading] = WAYS.iter().find(|w| w.key == key).unwrap().door();
+        let mut rows = buildings.iter().filter(|s| s.key == key);
+        let row = rows.next().unwrap();
+        assert_eq!(row.file, format!("{key:08x}"));
+        assert_eq!(row.at, [x, y, z]);
+        assert_eq!(row.out, Some(heading));
+        assert!(row.inside.is_none() && rows.next().is_none());
+    }
 }
 
 /// A vehicle row: its key, model name and the model's 64-bit key.

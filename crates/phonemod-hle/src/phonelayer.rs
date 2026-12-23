@@ -71,7 +71,7 @@ fn parts(frame: &Frame) -> Vec<[u32; 4]> {
 #[test]
 fn the_name_is_laid_without_the_strip_around_it() {
     let page = app::Page { home_icon: true, home_slot: Some(12), home_selected: true, game_ring: true, no_badge: true, ..Default::default() };
-    let frame = Frame { number: 1, icon: true, regions: app::region(&page, WIDTH, HEIGHT), rgba: app::draw(&page, WIDTH, HEIGHT) };
+    let frame = Frame { number: 1, icon: true, offer: None, regions: app::region(&page, WIDTH, HEIGHT), rgba: app::draw(&page, WIDTH, HEIGHT) };
     let parts = parts(&frame);
     // The icon in the grid's fourth row, then the name under the grid.
     let (icon, name): (Vec<[u32; 4]>, Vec<_>) = parts.iter().partition(|p| p[1] < 800);

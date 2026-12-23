@@ -1,7 +1,7 @@
 //! Placement is an edit to a room's requested furniture, never to its shell.
 //! A preview borrows the real prop. Only confirmation writes a save record.
 use super::{Extra, Prop, PropState, Room, Rooms, furnitureplan as plan, mm3};
-use crate::modaddr::Addr;
+use crate::modaddr::{Addr, vise};
 use crate::{
     modsave, shopentry, shopisland as island,
     shoplayout::{self as layout, Placement},
@@ -12,8 +12,8 @@ use larp_hle::settings::shop::{self as menu, furniture as input};
 type Point = [f32; 3];
 type Handle = [u64; 2];
 type Wanted = (u32, Extra, u8);
-const CAMERA: Addr = Addr(0x3cd_1fc0);
-const COLLISION: Addr = Addr(0x3c1_34d0);
+const CAMERA: Addr = vise::CAMERA::GET_GAMEPLAY_CAM_ROT;
+const COLLISION: Addr = vise::ENTITY::SET_ENTITY_COLLISION;
 // Legacy saves use 0x01CCKK (copy CC, product KK). Preserve every old ID.
 // New purchases starting at product 255 use 0x02KKKKCC so a second sofa
 // can never become product 256 on reload.
@@ -332,6 +332,7 @@ impl Group {
                 heading,
                 nosnap: true,
                 tilt: 0.,
+                ..Extra::PLAIN
             })
             .collect();
         let mut g = Self::new(site, id, Some(item.kind), parts);
@@ -553,12 +554,12 @@ impl Scene {
             let mut attachments = vec![Vec::new(); r.props.len()];
             for &(model, at, heading, _) in &r.props {
                 if let Some(i) = support(r, model, at) {
-                    attachments[i].push(Extra { model, at, heading, nosnap: true, tilt: 0. });
+                    attachments[i].push(Extra { model, at, heading, nosnap: true, tilt: 0., ..Extra::PLAIN });
                 }
             }
             for (i, &(model, at, heading, nosnap)) in r.props.iter().enumerate() {
                 if let Some(kind) = base_root(model) {
-                    let mut parts = vec![Extra { model, at, heading, nosnap, tilt: 0. }];
+                    let mut parts = vec![Extra { model, at, heading, nosnap, tilt: 0., ..Extra::PLAIN }];
                     parts.append(&mut attachments[i]);
                     self.groups.push(Group::new(self.home, 0x1000 + i as u32, Some(kind), parts));
                 }
@@ -913,7 +914,7 @@ pub(super) unsafe fn frame(image: usize, now: u64) {
     if LAST_POLL.swap(now, Ordering::Relaxed) == now {
         return;
     }
-    let light = image + Addr(0x3c0_7a90);
+    let light = image + vise::GRAPHICS::DRAW_LIGHT_WITH_RANGE;
     let counter = image + super::stretch::GET_FRAME_COUNT;
     if light == 0 || counter == 0 {
         return;
@@ -1724,7 +1725,7 @@ unsafe fn confirm(
         }
         if price > 0 {
             // SAFETY: same live player and inventory as home upgrades.
-            let inventory = image + Addr(0x3e8_a2d0);
+            let inventory = image + vise::INVENTORY::_INVENTORY_GET_INVENTORY_ID_FROM_PED;
             if inventory == 0 {
                 s.notice("Your account is unavailable.", now);
                 return false;
@@ -2349,7 +2350,7 @@ mod tests {
     #[test]
     fn stored_station_leaves_the_editor_entry_and_retrieves_all_its_parts() {
         let mut scene = Scene { home: island::KEY, ..Scene::default() };
-        let e = Extra { model: mm3(super::super::GYM_PIECES[3]), at: GYM_CENTER, heading: 0., nosnap: true, tilt: 0. };
+        let e = Extra { model: mm3(super::super::GYM_PIECES[3]), at: GYM_CENTER, heading: 0., nosnap: true, tilt: 0., ..Extra::PLAIN };
         let g = Group::new(island::GYM, GYM+3, None, vec![e, e]);
         let base = g.base;
         scene.groups.push(g);
@@ -2722,6 +2723,7 @@ mod tests {
             heading: 0.,
             nosnap: false,
             tilt: 0.,
+            ..Extra::PLAIN
         };
         let bar = Extra {
             at: [2.03, 3.57, 1.86],
@@ -2774,6 +2776,7 @@ mod tests {
         let room = super::super::table().iter().find(|r| r.home == Some(home)).unwrap();
         let extra = |model: &str, z| Extra {
             model: mm3(model), at: [1362.35, 1382.30, z], nosnap: true, heading: 0., tilt: 0.,
+            ..Extra::PLAIN
         };
         let stand = extra("prop_am_tv_stand_01a", 11.41);
         let screen = extra("prop_am_tv_04a", 11.86);
@@ -2834,6 +2837,7 @@ mod tests {
             heading: 0.,
             nosnap: false,
             tilt: 0.,
+            ..Extra::PLAIN
         };
         let mut scene = Scene {
             home: island::KEY,

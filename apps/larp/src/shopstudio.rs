@@ -331,6 +331,8 @@ fn studio_shots(ids: Vec<u16>, start: u64) -> Option<Shots> {
         each: EACH,
         next: 0,
         asked: false,
+        view: Default::default(),
+        again: None,
         off_at: None,
         studio: true,
     })
@@ -359,7 +361,7 @@ pub(super) fn stage(s: &Rooms, home: u32) -> Option<Vec<(u32, (u32, u8), Extra, 
     if let Some(sample) = preview(id) {
         let mut at = CENTER;
         at[2] += sample.lift;
-        let e = Extra { model: mm3(&sample.model), at, heading: sample.angle, nosnap: true, tilt: 0. };
+        let e = Extra { model: mm3(&sample.model), at, heading: sample.angle, nosnap: true, tilt: 0., ..Extra::PLAIN };
         return Some(vec![(HOME, (KEY + u32::from(id), 0), e, false)]);
     }
     let [x0, y0, x1, y1] = plan::CATALOG[id as usize].bounds();
@@ -383,6 +385,7 @@ pub(super) fn stage(s: &Rooms, home: u32) -> Option<Vec<(u32, (u32, u8), Extra, 
                     heading,
                     nosnap: true,
                     tilt: 0.,
+                    ..Extra::PLAIN
                 };
                 (HOME, (KEY + u32::from(id), index as u8), e, false)
             })

@@ -1,9 +1,10 @@
-//! Phone-only navigation actions. A listing's key still means buy/manage.
-//! Only confirming its separate child action can change the player's GPS.
+//! Phone navigation. Property listings keep buy/manage on their own key.
+//! Only a confirmed navigation action can change the player's GPS.
+use crate::modaddr::vise;
 use crate::{
     business,
     modaddr::Addr,
-    shopentry, shopempire, shopphotos,
+    shopentry, shopempire,
     shoprooms::{hangar, lot},
 };
 use larp_hle::settings::shop::{self as menu, Detail, Live};
@@ -11,9 +12,11 @@ use std::sync::OnceLock;
 
 const LABEL: &str = "Set waypoint";
 const BASE: u32 = 0x5750_0000;
-const SET_WAYPOINT: Addr = Addr(0x44c_3730);
-const ACTIVE: Addr = Addr(0x44c_0de0);
-const POSITION: Addr = Addr(0x44b_e440);
+// A standalone service outside the range of generated property buttons.
+pub(crate) const DESIGN_OFFICE: u32 = 0x5751_0001;
+const SET_WAYPOINT: Addr = vise::HUD::_SET_NEW_WAYPOINT_AT_COORD;
+const ACTIVE: Addr = vise::MAP::IS_WAYPOINT_ACTIVE;
+const POSITION: Addr = vise::MAP::_GET_WAYPOINT_COORDS;
 
 // The phone catalog is installed once. Keep action and listing keys apart
 // and resolve the current entrance again when the button is pressed.
@@ -26,24 +29,23 @@ fn destination(key: u32) -> Option<[f32; 3]> {
     }
     let point = if key == hangar::AIRFIELD {
         hangar::PICKUP
+    } else if key == crate::shoprooms::gallery::KEY {
+        crate::shoprooms::gallery::ENTRANCE
     } else if key == lot::LOT {
         lot::ORIGIN
     } else if shopempire::is_ours(key) {
         if key & 0xf != 0 {
             return None;
         }
-        let [x, y, z, _] = shopempire::OPS.get(((key >> 4) & 0xfff) as usize)?.spot;
-        [x, y, z]
+        shopempire::OPS.get(((key >> 4) & 0xfff) as usize)?.entrance()
     } else if let Some(b) = business::BUSINESSES.iter().find(|b| b.key == key) {
         // Delights collects indoors but has a separate street entrance.
         let [x, y, z, _] = b.spot;
         b.blip.unwrap_or([x, y, z])
-    } else if let Some([x, y, z, _]) = shopentry::door_of(key) {
-        // Use the outdoor door at ground level, as in shopmap.
-        [x, y, z - 0.5]
     } else {
-        // Only Persistence Road has a confirmed key among these garages.
-        shopphotos::LOOSE_GARAGES.iter().find(|g| g.0 == key)?.2
+        // Use the outdoor door at ground level, as in shopmap.
+        let [x, y, z, _] = shopentry::WAYS.iter().find(|w| w.key == key)?.street();
+        [x, y, z - 0.5]
     };
     (point[2] > -1000. && point.iter().all(|v| v.is_finite())).then_some(point)
 }
@@ -75,6 +77,11 @@ pub(crate) fn install(details: &mut Vec<(usize, Detail)>) {
 }
 
 pub(crate) fn live(out: &mut Vec<(u32, Live)>) {
+    out.push((DESIGN_OFFICE, Live {
+        button: Some("Directions".into()),
+        price: Some("Free".into()),
+        ..Default::default()
+    }));
     if let Some(routes) = ROUTES.get() {
         for &(key, _) in routes {
             out.push((key, Live {
@@ -91,7 +98,15 @@ fn parent(key: u32) -> Option<u32> {
 }
 
 pub(crate) fn is_ours(key: u32) -> bool {
-    key & 0xffff_0000 == BASE && parent(key).is_some()
+    key == DESIGN_OFFICE || (key & 0xffff_0000 == BASE && parent(key).is_some())
+}
+
+fn target(key: u32) -> Option<[f32; 3]> {
+    if key == DESIGN_OFFICE {
+        // Street outside the public lobby. The condo entrance is indoors.
+        return Some([-1062.83, -1058.78, 1.82]);
+    }
+    parent(key).and_then(destination)
 }
 
 fn matches_position(at: [f32; 3], xy: u64) -> bool {
@@ -103,7 +118,7 @@ fn matches_position(at: [f32; 3], xy: u64) -> bool {
 /// # Safety
 /// Must run on the shop's native script thread with the current title image.
 pub(crate) unsafe fn mark(image: usize, key: u32) {
-    let Some(at) = parent(key).and_then(destination) else {
+    let Some(at) = target(key) else {
         menu::status("This listing has no confirmed entrance.");
         return;
     };
@@ -135,12 +150,18 @@ mod tests {
             assert_eq!(destination(key).is_some(), key != crate::shopisland::KEY, "{key:08x}");
         }
         for &(key, _) in &crate::shop::GARAGE_PRICES {
-            let unknown = matches!(key, 0x1d28_5cdb | 0x3bb3_ec12);
-            assert_eq!(destination(key).is_some(), !unknown, "{key:08x}");
+            assert!(destination(key).is_some(), "{key:08x}");
         }
+        let [gx, gy, gz, _] = shopentry::WATSON_GATE;
+        assert_eq!(destination(0x398a_64a7), Some([gx, gy, gz - 0.5]));
+        let [gx, gy, gz, _] = shopentry::STARFISH_GATE;
+        assert_eq!(destination(shopentry::STARFISH_MANSION), Some([gx, gy, gz - 0.5]));
         assert_eq!(destination(hangar::AIRFIELD), Some(hangar::PICKUP));
         assert_eq!(destination(lot::LOT), Some(lot::ORIGIN));
-        assert_eq!(destination(0x846a_e545), Some([-1709.16, 2633.99, 14.01]));
+        for key in [shopentry::PERSISTENCE_GARAGE, shopentry::DIABLO_GARAGE, shopentry::PEGASSI_GARAGE] {
+            let [x, y, z, _] = shopentry::WAYS.iter().find(|w| w.key == key).unwrap().street();
+            assert_eq!(destination(key), Some([x, y, z - 0.5]));
+        }
         assert_eq!(destination(0x01c6_75fb), Some([-28.60, -939.30, 9.70]));
         for b in &business::BUSINESSES {
             let [x, y, z, _] = b.spot;
@@ -148,13 +169,29 @@ mod tests {
         }
         for (i, op) in shopempire::OPS.iter().enumerate() {
             let key = 0xe3e0_0000 | (i as u32) << 4;
-            let [x, y, z, _] = op.spot;
-            assert_eq!(destination(key), Some([x, y, z]));
+            assert_eq!(destination(key), Some(op.entrance()));
             assert_eq!(destination(key | 1), None);
         }
         for key in [0, 0xe3e0_fff0, menu::PANDAMART, crate::shopisland::MARK] {
             assert_eq!(destination(key), None);
         }
+    }
+
+    #[test]
+    fn design_office_is_a_free_street_route_without_a_property_purchase() {
+        assert!(is_ours(DESIGN_OFFICE));
+        assert_eq!(target(DESIGN_OFFICE), Some([-1062.83, -1058.78, 1.82]));
+        assert_ne!(target(DESIGN_OFFICE), destination(shopentry::VICE_SEVEN_CONDO));
+        assert!(!is_ours(shopentry::VICE_SEVEN_CONDO));
+        assert_eq!(crate::shopvalet::action_key(DESIGN_OFFICE), None);
+        let mut rows = Vec::new();
+        live(&mut rows);
+        let office: Vec<_> = rows.iter().filter(|(key, _)| *key == DESIGN_OFFICE).collect();
+        assert_eq!(office.len(), 1);
+        let action = &office[0].1;
+        assert_eq!(action.button.as_deref(), Some("Directions"));
+        assert_eq!(action.price.as_deref(), Some("Free"));
+        assert!(!action.disabled);
     }
 
     #[test]
@@ -168,16 +205,25 @@ mod tests {
             page(home, None),
             page(BASE, Some(home)),
             page(shopentry::BELVILLE, Some(home)),
-            page(0x3bb3_ec12, None),
+            page(DESIGN_OFFICE, None),
+            page(menu::PANDAMART, None),
+            page(shopentry::DIABLO_GARAGE, None),
+            page(shopentry::PEGASSI_GARAGE, None),
         ];
+        let before = details.len();
         let routes = attach(&mut details);
-        assert_eq!(routes, [(BASE + 1, home)]);
-        assert_eq!(details.len(), 5);
+        assert_eq!(routes, [
+            (BASE + 1, home),
+            (BASE + 2, shopentry::DIABLO_GARAGE),
+            (BASE + 3, shopentry::PEGASSI_GARAGE),
+        ]);
+        assert_eq!(details.len(), before + routes.len());
         assert_eq!(details[1].1.key, BASE);
-        let button = &details[4].1;
-        assert_eq!(button.parent, Some(home));
-        assert_eq!(button.key, routes[0].0);
-        assert_eq!(button.name.as_deref(), Some(LABEL));
+        for (&(key, parent), (_, button)) in routes.iter().zip(&details[before..]) {
+            assert_eq!(button.parent, Some(parent));
+            assert_eq!(button.key, key);
+            assert_eq!(button.name.as_deref(), Some(LABEL));
+        }
     }
 
     #[test]

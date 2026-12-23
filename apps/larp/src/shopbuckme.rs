@@ -3,6 +3,9 @@
 //! and an overfull account may also refuse debits (run 117).
 use super::{Ask, CASH, Item, Purse, cell_for_cash, money};
 
+#[path = "shopbankcompat.rs"]
+pub(crate) mod compat;
+
 pub(super) const ID: u32 = 0x00fc_0216;
 pub(super) const NATIVE: i64 = 400_000;
 pub(super) const NO_STACK: &str = "no active stack";
@@ -157,13 +160,35 @@ impl Snapshot {
         (items.next().is_none() && c.guid == self.stack && c.count == NATIVE).then_some(c)
     }
 
+    // A second account manager can finish loading after the cash snapshot
+    // was selected. Accept its result only if the entire inventory is
+    // already exactly the one we would have written.
+    fn expected(self, all: &[Item]) -> Option<(Item, Vec<Item>)> {
+        let c = self.target(all)?;
+        if all.iter().filter(|v| v.guid == c.guid).count() != 1 { return None; }
+        let mut expected = all.to_vec();
+        expected.iter_mut().find(|v| v.guid == c.guid)?.count = self.balance;
+        Some((c, expected))
+    }
+
     /// # Safety
     /// Called once on the script thread for the validated slot at load.
     pub(crate) unsafe fn restore(self, image: usize, inventory: u32, all: &[Item]) -> bool {
-        let Some(c) = self.target(all) else { return false };
+        let Some((c, expected)) = self.expected(all) else { return false };
+        // SAFETY: inventory and image are from the same script callback.
+        let before = unsafe { super::stacks(image, inventory) };
+        if super::exact_cash(expected.clone(), &before) {
+            // The stack may not be BuckMe merely because its count matches.
+            return unsafe { crate::shop::get_item(image, inventory, c.parent) }
+                .is_some_and(|bank| bank.id == ID && bank.guid == c.parent);
+        }
+        if !super::exact_cash(all.to_vec(), &before) { return false; }
         // SAFETY: apply also verifies the actual account type and current
         // guid, slot, parent and count before replacing the count.
-        unsafe { apply(image, inventory, c, self.balance - NATIVE) }
+        unsafe {
+            apply(image, inventory, c, self.balance - NATIVE)
+                && super::exact_cash(expected, &super::stacks(image, inventory))
+        }
     }
 }
 
@@ -198,6 +223,22 @@ pub(super) unsafe fn can_save(image: usize, inventory: u32, expected: &[Item], c
 #[cfg(test)]
 mod save_tests {
     use super::*;
+
+    #[test]
+    fn concurrent_reload_must_match_every_stack_without_crediting_twice() {
+        let s = Snapshot { account: [0x8000_0000, 0, 4, 5], stack: [0x8000_0000, 0, 6, 7], balance: 3_000_000 };
+        let bank = Item { id: CASH, parent: s.account, guid: s.stack, count: NATIVE, slot: 1 };
+        let wallet = Item { parent: [0x8000_0000, 0, 4, 6], guid: [0x8000_0000, 0, 7, 8], count: 1_000, ..bank };
+        let restored = Item { count: s.balance, ..bank };
+        let (_, expected) = s.expected(&[bank, wallet]).unwrap();
+        assert!(super::super::exact_cash(expected.clone(), &[wallet, restored]));
+        assert!(!super::super::exact_cash(expected.clone(), &[wallet, bank]));
+        assert!(!super::super::exact_cash(expected.clone(), &[Item { count: 999, ..wallet }, restored]));
+        assert!(!super::super::exact_cash(expected, &[wallet, Item { count: 1_000_000, ..restored }]));
+        assert!(s.expected(&[restored, wallet]).is_none());
+        assert!(s.expected(&[bank, Item { guid: bank.guid, ..wallet }]).is_none());
+        assert!(Snapshot::matched(&[s.line()], 3_001_000, 1_001_000).is_none());
+    }
 
     #[test]
     fn exact_clamp_match_only_for_the_same_single_cash_stack() {

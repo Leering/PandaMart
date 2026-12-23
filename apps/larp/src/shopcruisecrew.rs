@@ -8,16 +8,16 @@ use super::{
     call, deck, f, joaat, mm3, party, place, read, security, u64_at,
 };
 use std::sync::Mutex;
-use crate::modaddr::Addr;
+use crate::modaddr::{Addr, vise};
 
-const CREATE_ATTACHED: Addr = Addr(0x445_d0d0);
-const DELETE_POINT: Addr = Addr(0x445_d230);
-const USE_POINT: Addr = Addr(0x44c_8b70);
-const POINT_COORDS: Addr = Addr(0x446_1e80);
-const POINT_ENTITY: Addr = Addr(0x445_f020);
-const POINT_EXISTS: Addr = Addr(0x446_1ef0);
-const SET_COLLISION: Addr = Addr(0x3c1_34d0);
-const COLLISION_DISABLED: Addr = Addr(0x3c0_9ca0);
+const CREATE_ATTACHED: Addr = vise::TASK::CREATE_SCENARIO_POINT_HASH_ATTACHED_TO_ENTITY;
+const DELETE_POINT: Addr = vise::TASK::_DELETE_SCENARIO_POINT;
+const USE_POINT: Addr = vise::TASK::TASK_USE_SCENARIO_POINT;
+const POINT_COORDS: Addr = vise::TASK::_SCENARIO_POINT_GET_COORDS;
+const POINT_ENTITY: Addr = vise::TASK::_GET_SCENARIO_POINT_ENTITY;
+const POINT_EXISTS: Addr = vise::TASK::DOES_SCENARIO_POINT_EXIST;
+const SET_COLLISION: Addr = vise::ENTITY::SET_ENTITY_COLLISION;
+const COLLISION_DISABLED: Addr = vise::ENTITY::GET_ENTITY_COLLISION_DISABLED;
 
 unsafe fn exists(image: usize, point: Handle) -> bool {
     point != [0; 2] && unsafe { call(image + POINT_EXISTS, &point)[0] } & 255 != 0

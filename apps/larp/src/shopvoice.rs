@@ -19,6 +19,8 @@ pub(crate) fn pitch(key: u32, group: usize, name: &str) -> Option<&'static str> 
         crate::shopentry::MOTOR_LODGE => Some("No check-out time. No forwarding address."),
         crate::shopentry::STAR_POINT => Some("Pool out back. Ocean just beyond it."),
         crate::shopentry::CUBA_UPSTAIRS => Some("Upstairs in Little Cuba. The previous tenant left the computer."),
+        crate::shopentry::STARFISH_MANSION => Some("A Starfish Island address. Let the neighbours wonder what you do for a living."),
+        crate::shopentry::TALLALOKO_BUNGALOW => Some("Gone fishing. As far as anyone knows."),
         crate::shopentry::SKY_LOFT => Some("The bar stays. The regulars have other plans."),
         0x398a_64a7 => Some("A quiet street. It stays quiet."),
         0x3bbf_01dd => Some("Modest, private, and a long way from anyone who might ask."),

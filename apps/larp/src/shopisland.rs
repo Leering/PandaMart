@@ -1,5 +1,6 @@
 //! Outdoor deed. The map pin and estate boundary refer to the chosen
 //! site. The owner's flight waypoint follows their helipad upgrade.
+use crate::modaddr::vise;
 use crate::{modaddr::Addr, shop::call, shopconfig::K, shopentry};
 use larp_hle::settings::shop::{self as menu, Detail, Live};
 use std::path::Path;
@@ -65,9 +66,9 @@ fn landing(has_pad: bool) -> ([f32; 3], &'static str, &'static str) {
     }
 }
 
-const WAYPOINT: Addr = Addr(0x44c_3730);
-const ACTIVE: Addr = Addr(0x44c_0de0);
-const POSITION: Addr = Addr(0x44b_e440);
+const WAYPOINT: Addr = vise::HUD::_SET_NEW_WAYPOINT_AT_COORD;
+const ACTIVE: Addr = vise::MAP::IS_WAYPOINT_ACTIVE;
+const POSITION: Addr = vise::MAP::_GET_WAYPOINT_COORDS;
 
 pub(crate) fn details(dir: &Path, details: &mut Vec<(usize, Detail)>) {
     let photo = dir.join("buildings").join(format!("{KEY:08x}.png"));

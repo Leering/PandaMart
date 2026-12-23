@@ -8,7 +8,10 @@ fn main() {
     let out = PathBuf::from(env::var_os("OUT_DIR").unwrap());
     let mut rows = String::from("&[\n");
     if let Some(folder) = env::var_os("PANDAKEA_PHOTOS") {
-        let folder = PathBuf::from(folder);
+        // include_bytes! still embeds every image in the DLL. Give rustc
+        // the exact checked inputs so the build cache does not need a
+        // second copy of the entire catalogue for each profile.
+        let folder = std::path::absolute(folder).expect("Pandakea photo path");
         let mut unique = HashSet::new();
         // IDs append in save order. Refuse gaps and unrelated PNG files
         // instead of silently shifting the remaining catalog by a slot.
@@ -34,12 +37,9 @@ fn main() {
                     && bytes[28] == 0,
                 "Expected a 480 x 270 RGB or RGBA photo for {name}"
             );
-            let dest = out.join(&name);
-            if fs::read(&dest).as_ref().ok() != Some(&bytes) {
-                fs::write(dest, &bytes).unwrap();
-            }
             assert!(unique.insert(bytes), "Duplicate photo in slot {id}");
-            rows.push_str(&format!("include_bytes!({name:?}).as_slice(),\n"));
+            let path = file.to_str().expect("Pandakea photo path must be UTF-8");
+            rows.push_str(&format!("include_bytes!({path:?}).as_slice(),\n"));
         }
     }
     rows.push(']');

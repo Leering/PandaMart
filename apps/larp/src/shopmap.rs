@@ -25,29 +25,29 @@
 //!   is put on cooldown. A map rebuild must not permanently exclude the
 //!   only long-lived script in a save.
 
-use crate::modaddr::Addr;
+use crate::modaddr::{Addr, internal, vise};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Instant;
 
 use crate::{shop::call, shopisland};
 
-const BLIP_ADD_FOR_COORDS: Addr = Addr(0x44b_bfe0);
-const ADD_MODIFIER: Addr = Addr(0x44b_c2f0);
-const REMOVE_MODIFIER: Addr = Addr(0x44b_c550);
-const SET_BLIP_SPRITE: Addr = Addr(0x44c_29c0);
+const BLIP_ADD_FOR_COORDS: Addr = vise::MAP::BLIP_ADD_FOR_COORDS;
+const ADD_MODIFIER: Addr = vise::MAP::BLIP_ADD_MODIFIER;
+const REMOVE_MODIFIER: Addr = vise::MAP::BLIP_REMOVE_MODIFIER;
+const SET_BLIP_SPRITE: Addr = vise::MAP::SET_BLIP_SPRITE;
 // VISE/shvi SET_BLIP_COORDS, verified on moving coordinate blips. Only
 // the owning script updates a handle after checking its slot generation.
-const SET_BLIP_COORDS: Addr = Addr(0x44c_28c0);
-const GET_BLIP_FROM_ENTITY: Addr = Addr(0x44c_c350);
-const SET_BLIP_LABEL: Addr = Addr(0x44b_c690);
+const SET_BLIP_COORDS: Addr = vise::MAP::SET_BLIP_COORDS;
+const GET_BLIP_FROM_ENTITY: Addr = vise::MAP::GET_BLIP_FROM_ENTITY;
+const SET_BLIP_LABEL: Addr = vise::MAP::_BLIP_SET_TEXT_BY_HASH;
 /// The blip pool [D: FUN_140c1c150; shopgoto.rs]: +0 base, +8 stride,
 /// +0xc capacity, +0x28 flags (u32 a slot), +0x30 mask.
-const BLIP_POOL: Addr = Addr(0x7bc_6828);
-const REMOVE_BLIP: Addr = Addr(0x44c_2080);
+const BLIP_POOL: Addr = internal::BLIP_POOL;
+const REMOVE_BLIP: Addr = vise::MAP::REMOVE_BLIP;
 /// GET_ID_OF_THIS_THREAD, GET_HASH_OF_THIS_SCRIPT_NAME (no argument).
-const THIS_THREAD: Addr = Addr(0x446_8ff0);
-const THIS_SCRIPT: Addr = Addr(0x445_e0b0);
+const THIS_THREAD: Addr = vise::SCRIPT::GET_ID_OF_THIS_THREAD;
+const THIS_SCRIPT: Addr = vise::SCRIPT::GET_HASH_OF_THIS_SCRIPT_NAME;
 
 /// A blip wanted: whose (a property or business key, an empire spot),
 /// where, its sprite and its text label (0: the sprite's own name).
@@ -71,9 +71,9 @@ const OBJECTIVE_STYLE: u32 = crate::shop::joaat(b"blip_style_objective");
 // Map blips have a separate pool. Never create props or script entities
 // for a marker. Leave room for the game's own missions and spawn in batches.
 const RESERVE: usize = 32;
-// All homes, partnerships, operations, buyers, the airfield and a marked
-// bay can be present together. Keep the title's own reserve unchanged.
-fn limit() -> usize { 44 + shopisland::listed() as usize + 3 }
+// All homes, partnerships, operations, buyers, the airfield, a marked bay
+// and the building plots can be present together. Keep the title's own reserve unchanged.
+fn limit() -> usize { 46 + shopisland::listed() as usize + 3 + crate::shoprooms::house::most_pins() }
 const BATCH: usize = 6;
 
 // One incoming service, one separate landing spot, one vehicle awaiting
@@ -81,6 +81,8 @@ const BATCH: usize = 6;
 const SERVICE: u32 = 0x504b_0001;
 const LANDING: u32 = 0x504b_0002;
 const COLLECTION: u32 = 0x504b_0003;
+/// And up from it, one for each building plot.
+const PLOT: u32 = 0x504b_0004;
 
 fn pickup(key: u32) -> bool {
     matches!(key, SERVICE | LANDING | COLLECTION)
@@ -219,7 +221,7 @@ unsafe fn visibility(image: usize, handle: u32, old: Option<u32>, new: Option<u3
 fn home_markers(owned: &[Want]) -> Vec<Marker> {
     crate::shopentry::WAYS.iter().filter_map(|way| {
         let name = crate::shophud::home_name(way.key)?;
-        let [x, y, z, _] = way.door();
+        let [x, y, z, _] = way.street();
         let held = owned.iter().find(|h| h.key == way.key);
         let pin = Want {
             key: way.key,
@@ -244,6 +246,14 @@ fn island_marker(owned: impl FnOnce(u32) -> bool) -> Option<Marker> {
     let pin = Want { key: shopisland::KEY, at: shopisland::SITE, sprite: HOME_SPRITE, label: 0 };
     let status = if owned(pin.key) { Status::Owned } else { Status::ForSale };
     Some(Marker::new(pin, shopisland::NAME, status))
+}
+
+/// The home on a building plot, or the plots a saved drawing can stand on.
+fn plot_markers(pins: Vec<crate::shoprooms::house::Pin>) -> impl Iterator<Item = Marker> {
+    (PLOT..).zip(pins).map(|(key, p)| {
+        let pin = Want { key, at: p.at, sprite: HOME_SPRITE, label: 0 };
+        Marker::new(pin, &p.name, if p.owned { Status::Owned } else { Status::ForSale })
+    })
 }
 
 fn catalog(mut all: Vec<Marker>) -> Vec<Marker> {
@@ -570,7 +580,14 @@ unsafe fn step(image: usize, s: &mut State, now: u64) -> u64 {
                 wanted.extend(home_markers(&s.homes));
             }
             wanted.extend(island_marker(crate::shopentry::owned));
+            wanted.extend(plot_markers(crate::shoprooms::house::pins()));
             wanted.push(airfield_marker(crate::shoprooms::hangar::owned()));
+            {
+                use crate::shoprooms::gallery::{KEY, ENTRANCE, NAME};
+                let pin = Want { key: KEY, at: ENTRANCE, sprite: 0x79b2_3f08, label: 0 };
+                let status = if crate::shopentry::owned(KEY) { Status::Owned } else { Status::ForSale };
+                wanted.push(Marker::new(pin, NAME, status));
+            }
             wanted.extend(crate::business::wanted_blips());
             wanted.extend(crate::shopempire::wanted_blips());
             if let Some(pin) = crate::shoprooms::lot::marked_bay() {
@@ -810,6 +827,10 @@ mod tests {
         assert_eq!(vacation.name, "RASPUTIN's vacation home");
         let [x, y, z, _] = crate::shopentry::door_of(vacation.pin.key).unwrap();
         assert_eq!(vacation.pin.at, [x, y, z - 0.5]);
+        let mansion = homes.iter().find(|m| m.pin.key == crate::shopentry::STARFISH_MANSION).unwrap();
+        let [mx, my, mz, _] = crate::shopentry::STARFISH_GATE;
+        assert_eq!(mansion.pin.at, [mx, my, mz - 0.5]);
+        assert!(home_markers(&[mansion.pin]).iter().any(|m| m.same_pin(mansion) && m.status == Status::Owned));
         let updated = home_markers(&[vacation.pin, homes[0].pin]);
         assert!(updated.iter().any(|m| m.same_pin(vacation) && m.status == Status::Owned && m.name == vacation.name));
         assert!(updated[0].same_pin(&homes[0]));
@@ -829,9 +850,8 @@ mod tests {
 
     #[test]
     fn new_deeds_have_distinct_map_pins_and_only_appear_nearby_once_owned() {
-        use crate::shopentry::{EAST_GRACE, MOTOR_LODGE, SKY_LOFT, STAR_POINT, CUBA_UPSTAIRS};
         let homes = home_markers(&[]);
-        for key in [MOTOR_LODGE, EAST_GRACE, SKY_LOFT, STAR_POINT, CUBA_UPSTAIRS] {
+        for key in crate::shopentry::DEED_KEYS {
             assert_eq!(homes.iter().filter(|m| m.pin.key == key).count(), 1);
             let listing = homes.iter().find(|m| m.pin.key == key).unwrap();
             assert_eq!(listing.visibility(), Some(crate::shop::joaat(b"blip_modifier_pause_map_only")));
@@ -878,7 +898,7 @@ mod tests {
     #[test]
     fn full_map_listings_use_the_stock_property_style_in_the_native_call() {
         let mut sites = home_markers(&[]);
-        assert_eq!(sites.len(), 15);
+        assert_eq!(sites.len(), 17);
         sites.extend(island_marker(|_| false));
         let home_count = sites.len();
         let businesses = crate::business::BUSINESSES.len();

@@ -590,6 +590,31 @@ mod phone_tests {
         }
     }
 
+    /// The title's prompt comes back into view in the middle of a hold at the
+    /// line, and goes out of view in the middle of one of its own. Neither
+    /// place gets the other's hold.
+    #[test]
+    fn a_hold_belongs_to_the_place_where_it_began() {
+        let _ = shop::door_pressed();
+        shop::set_door(Some("Hold Y   Change home for $2,695,000".to_owned()));
+        let mut m = Menu::default();
+        let mut hold = |theirs: [bool; 2]| {
+            shop::set_door_title_y(theirs[0]);
+            let mut got = vec![dispatch(&mut m, SHOP_KEY, true)];
+            m.door_since = m.door_since.map(|t| t - DOOR_HOLD);
+            shop::set_door_title_y(theirs[1]);
+            got.extend([dispatch(&mut m, SHOP_KEY, true), dispatch(&mut m, SHOP_KEY, true)]);
+            let pressed = [shop::door_pressed(), shop::door_pressed()];
+            dispatch(&mut m, 0, false);
+            (got, pressed)
+        };
+        for (theirs, share, pressed) in [([false, false], Share::NoY, true), ([false, true], Share::NoY, true), ([true, false], Share::All, false), ([true, true], Share::All, false)] {
+            assert_eq!(hold(theirs), (vec![share; 3], [pressed, false]), "{theirs:?}");
+        }
+        shop::set_door_title_y(false);
+        shop::set_door(None);
+    }
+
     #[test]
     fn closing_does_not_wait_for_the_stick_to_return_to_centre() {
         for key in [BACK, CONFIRM] {

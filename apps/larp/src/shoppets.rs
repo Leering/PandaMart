@@ -1,5 +1,6 @@
 //! Pets are bought per property. Only the active animal at each physical spot
 //! is spawned. Switching between animals already owned is free.
+use crate::modaddr::vise;
 use crate::{
     shopentry::{VICE_SEVEN_CONDO, WAYS, Way, is_home, owned},
     shopmoney::{Ask, money},
@@ -387,7 +388,7 @@ pub(crate) unsafe fn tick(image: usize, original: usize) {
             unsafe {
                 let me = crate::shop::call(original, &[]);
                 let inventory =
-                    crate::shop::call(image + crate::modaddr::Addr(0x3e8_a2d0), &[me[0], me[1]])[0]
+                    crate::shop::call(image + vise::INVENTORY::_INVENTORY_GET_INVENTORY_ID_FROM_PED, &[me[0], me[1]])[0]
                         as u32;
                 match crate::shopmoney::start(image, inventory, Ask::Charge(amount), "a home pet") {
                     Ok(ticket) => {
@@ -420,9 +421,9 @@ mod tests {
             assert_eq!(
                 WAYS.iter().filter(|w| eligible(w, id)).count(),
                 if matches!(SPECIES[id].group, "Cats" | "Dogs") {
-                    15
+                    17
                 } else {
-                    4
+                    5
                 }
             );
             for (h, w) in WAYS.iter().enumerate() {
@@ -440,7 +441,7 @@ mod tests {
         let mut d = Vec::new();
         let portrait = std::path::PathBuf::from("pets/5054ff04.png");
         details(page, Some(portrait.clone()), &mut d);
-        assert_eq!(d.len(), 6);
+        assert_eq!(d.len(), 7);
         assert_eq!(d[0].1.group, "Predators");
         assert_eq!(d[0].1.picture.as_ref(), Some(&portrait));
         let empty = BTreeMap::new();

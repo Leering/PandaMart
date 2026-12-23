@@ -3,7 +3,8 @@
 use super::{
     DOES_ENTITY_EXIST, GET_ENTITY_COORDS, GET_ENTITY_MODEL, GET_INTERIOR_FROM_ENTITY, SET_ENTITY_AS_MISSION_ENTITY, THREAD_ID, air, call, lottest, mm3, place, unplace,
 };
-use crate::modaddr::Addr;
+use crate::modaddr::{Addr, vise};
+use crate::shopentry;
 use crate::shopprompt::{self, Source};
 use larp_hle::settings::shop as menu;
 use std::sync::Mutex;
@@ -11,48 +12,56 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 type Pos = [f32; 3];
 type Entity = [u64; 2];
-const CAR: u32 = 0x5254_0001;
-const AIR: u32 = 0x5254_0002;
+pub(crate) const CAR: u32 = 0x5254_0001;
+pub(crate) const AIR: u32 = 0x5254_0002;
 const MODEL: &str = "schafter3";
 const DRIVER: &str = "s_m_x_aa_barstaffformal_00";
 const ARMORED: &str = "stockade";
 const SECURITY: &str = "s_m_x_aa_privatesecurityhigh_00";
-const MARKED: Addr = Addr(0x44c_0de0);
-const MARKER: Addr = Addr(0x44b_e440);
-const ROAD: Addr = Addr(0x445_dbe0);
-const DRIVE: Addr = Addr(0x44c_9120);
-const REQUEST: Addr = Addr(0x446_1060);
-const READY: Addr = Addr(0x446_95e0);
-const RELEASE: Addr = Addr(0x446_0770);
-const ENGINE: Addr = Addr(0x4a9_3160);
-const GROUND: Addr = Addr(0x4a9_4020);
-const SEAT: Addr = Addr(0x4bf_8ea0);
-const IN_CAR: Addr = Addr(0x4bf_5fa0);
-const IN_ANY: Addr = Addr(0x4bf_5e90);
-const OCCUPANT: Addr = Addr(0x4a8_5110);
-const FREE: Addr = Addr(0x4a8_a720);
-const LEAVE: Addr = Addr(0x44c_7440);
-const BLOCK: Addr = Addr(0x4bd_5cb0);
-const RELEASE_PED: Addr = Addr(0x3c1_2f70);
-const RELEASE_CAR: Addr = Addr(0x3c1_3060);
-const DEAD: Addr = Addr(0x4bd_0030);
-const SPEED: Addr = Addr(0x3c0_a900);
-const CLEAR: Addr = Addr(0x44b_d630);
-const RESUME: Addr = Addr(0x4a9_58c0);
-const AT_LIGHTS: Addr = Addr(0x4a8_a900);
-const HANDBRAKE: Addr = Addr(0x4a9_3540);
-const HALT: Addr = Addr(0x4a7_f340);
+const MARKED: Addr = vise::MAP::IS_WAYPOINT_ACTIVE;
+const MARKER: Addr = vise::MAP::_GET_WAYPOINT_COORDS;
+const ROAD: Addr = vise::PATH::GET_CLOSEST_VEHICLE_NODE_WITH_HEADING;
+const DRIVE: Addr = vise::TASK::TASK_VEHICLE_DRIVE_TO_COORD;
+const REQUEST: Addr = vise::STREAMING::REQUEST_MODEL;
+const READY: Addr = vise::STREAMING::HAS_MODEL_LOADED;
+const RELEASE: Addr = vise::STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED;
+const ENGINE: Addr = vise::VEHICLE::SET_VEHICLE_ENGINE_ON;
+const GROUND: Addr = vise::VEHICLE::SET_VEHICLE_ON_GROUND_PROPERLY;
+const SEAT: Addr = vise::PED::SET_PED_INTO_VEHICLE;
+const IN_CAR: Addr = vise::PED::IS_PED_IN_VEHICLE;
+const IN_ANY: Addr = vise::PED::IS_PED_IN_ANY_VEHICLE;
+const OCCUPANT: Addr = vise::VEHICLE::GET_PED_IN_VEHICLE_SEAT;
+const FREE: Addr = vise::VEHICLE::IS_VEHICLE_SEAT_FREE;
+const LEAVE: Addr = vise::TASK::TASK_LEAVE_ANY_VEHICLE;
+const BLOCK: Addr = vise::PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS;
+const RELEASE_PED: Addr = vise::ENTITY::SET_PED_AS_NO_LONGER_NEEDED;
+const RELEASE_CAR: Addr = vise::ENTITY::SET_VEHICLE_AS_NO_LONGER_NEEDED;
+const DEAD: Addr = vise::PED::IS_PED_DEAD_OR_DYING;
+const SPEED: Addr = vise::ENTITY::GET_ENTITY_SPEED;
+const CLEAR: Addr = vise::TASK::CLEAR_PED_TASKS;
+const RESUME: Addr = vise::VEHICLE::STOP_BRINGING_VEHICLE_TO_HALT;
+const AT_LIGHTS: Addr = vise::VEHICLE::IS_VEHICLE_STOPPED_AT_TRAFFIC_LIGHTS;
+const HANDBRAKE: Addr = vise::VEHICLE::SET_VEHICLE_HANDBRAKE;
+const HALT: Addr = vise::VEHICLE::BRING_VEHICLE_TO_HALT;
 const FRONT: u64 = u32::MAX as u64;
 const NONE: Entity = [0; 2];
 
 #[derive(Clone, Copy, Debug)]
 pub(super) enum Command {
     Start(Pos),
+    Reserve(Pos),
     Rescue(Pos),
     Cancel,
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Request {
+    Call,
+    Reserve,
+    Cancel,
+}
 static CAR_ACTIVE: AtomicBool = AtomicBool::new(false);
-static REQUESTED: Mutex<Option<(u32, u64, bool)>> = Mutex::new(None);
+static REQUESTED: Mutex<Option<(u32, u64, Request)>> = Mutex::new(None);
 static TRIP: Mutex<Option<Trip>> = Mutex::new(None);
 
 // The map thread reads a copy. It never needs a vehicle lock or a game call.
@@ -161,18 +170,37 @@ pub(crate) fn live() -> Vec<(u32, menu::Live)> {
 }
 
 pub(crate) fn ask(key: u32) {
+    request(key, false);
+}
+
+/// Mina has a booking button only. A second press must never cancel an
+/// existing car, helicopter or medical extraction. The service page still
+/// offers its normal explicit cancellation, including before dispatch.
+pub(crate) fn reserve() {
+    request(CAR, true);
+}
+
+fn action(key: u32, from_home: bool, busy: Option<u32>) -> Option<Request> {
+    match (from_home, busy) {
+        (true, None) if key == CAR => Some(Request::Reserve),
+        (false, None) => Some(Request::Call),
+        (false, Some(active)) if key == active => Some(Request::Cancel),
+        _ => None,
+    }
+}
+
+fn request(key: u32, from_home: bool) {
     if !is_ours(key) || !crate::modsave::ready() {
         menu::status("Wait until your game has loaded.");
         return;
     }
-    let busy = current();
-    if busy.is_some_and(|k| k != key) {
+    let Some(action) = action(key, from_home, current()) else {
         menu::status("Finish your current ride first.");
         return;
-    }
+    };
     let mut request = REQUESTED.lock().unwrap_or_else(|e| e.into_inner());
     if request.is_none() {
-        *request = Some((key, crate::modsave::generation(), busy.is_some()));
+        *request = Some((key, crate::modsave::generation(), action));
     }
 }
 
@@ -204,18 +232,21 @@ pub(super) unsafe fn tick(image: usize, native: usize, me: Entity, now: u64) {
             } else {
                 car = Some(Command::Rescue(to));
             }
-        } else if let Some((key, generation, cancel)) = request.filter(|r| r.1 == crate::modsave::generation()) {
-            let command = if cancel && current() == Some(key) {
+        } else if let Some((key, generation, action)) = request.filter(|r| r.1 == crate::modsave::generation()) {
+            let command = if action == Request::Cancel && current() == Some(key) {
                 Some(Command::Cancel)
-            } else if cancel || current().is_some() || generation != crate::modsave::generation() {
+            } else if action == Request::Cancel || current().is_some() || generation != crate::modsave::generation() {
                 None
-            } else if call(image + MARKED, &[])[0] & 255 == 0 {
+            } else if action == Request::Reserve && (super::rescue::awaiting_air() || super::rescue::awaiting_road()) {
+                menu::status("Finish your current ride first.");
+                None
+            } else if image + MARKED == 0 || image + MARKER == 0 || call(image + MARKED, &[])[0] & 255 == 0 {
                 menu::status("Set a waypoint on the map first.");
                 None
             } else {
                 let to = unplace(&call(image + MARKER, &[]));
                 if valid(to) {
-                    Some(Command::Start(to))
+                    Some(if action == Request::Reserve { Command::Reserve(to) } else { Command::Start(to) })
                 } else {
                     menu::status("Set a new waypoint on the map.");
                     None
@@ -237,6 +268,7 @@ pub(super) unsafe fn tick(image: usize, native: usize, me: Entity, now: u64) {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Phase {
+    Reserved,
     Loading,
     Vehicle,
     Driver,
@@ -258,6 +290,7 @@ struct Trip {
     since: u64,
     last: u64,
     pickup: Pos,
+    pickup_home: Option<u32>,
     location: Option<Pos>,
     goal: Pos,
     home_door: Option<Pos>,
@@ -421,12 +454,20 @@ impl Trip {
 }
 
 pub(super) unsafe fn node(image: usize, p: Pos) -> Option<(Pos, f32)> {
+    // Preserve the vehicle pickup filter for callers in normal play.
+    unsafe { node_with_flags(image, p, 1) }
+}
+
+pub(super) unsafe fn node_with_flags(image: usize, p: Pos, flags: u32) -> Option<(Pos, f32)> {
     let q = place(p);
-    let mut out = [0u64; 4];
+    // The road native writes a packed vector with a 16-byte aligned store.
+    #[repr(align(16))]
+    struct NodeVector([u64; 4]);
+    let mut out = NodeVector([0; 4]);
     let mut heading = [0.0f32; 4];
     // SAFETY: output buffers and vector packing match the road query in shopbribes.
-    let ok = unsafe { call(image + ROAD, &[q[0], q[1], out.as_mut_ptr() as u64, heading.as_mut_ptr() as u64, 1])[0] & 255 != 0 };
-    let v = unplace(&out);
+    let ok = unsafe { call(image + ROAD, &[q[0], q[1], out.0.as_mut_ptr() as u64, heading.as_mut_ptr() as u64, u64::from(flags)])[0] & 255 != 0 };
+    let v = unplace(&out.0);
     (ok && valid(v) && heading[0].is_finite()).then_some((v, heading[0].to_degrees()))
 }
 
@@ -457,6 +498,7 @@ unsafe fn finish(image: usize, t: &mut Trip) {
         }
         if belongs(image, t.car, model) {
             if t.rescue { convoy::reinforce(image, t.car, false); }
+            if t.pickup_home.is_some() { call(image + HANDBRAKE, &[t.car[0], t.car[1], 0]); }
             call(image + RELEASE_CAR, &[t.car.as_mut_ptr() as u64]);
         }
     }
@@ -770,24 +812,84 @@ fn dispatch_here(rescue: bool, inside: bool, in_vehicle: bool) -> bool {
     rescue || !(inside || in_vehicle)
 }
 
-unsafe fn begin(image: usize, me: Entity, now: u64, to: Pos, rescue: bool) -> Result<Trip, &'static str> {
+// The room can be in another district (Vice Seven) or high above the
+// street (Pegassi). Use the property's pedestrian entrance, including
+// Watson's front gate, rather than the furnished room or the main home.
+fn home_address(home: Option<u32>, owns: impl FnOnce(u32) -> bool) -> Option<(u32, Pos)> {
+    let key = home?;
+    let way = shopentry::WAYS.iter().find(|w| w.key == key)?;
+    if !shopentry::is_home(way) || !owns(key) { return None; }
+    let [x, y, z, _] = way.street();
+    let street = [x, y, z];
+    (valid(street) && z > -100. && street != [0.; 3]).then_some((key, street))
+}
+
+fn street_near(player: Pos, street: Pos) -> bool {
+    valid(player) && valid(street) && dist(player, street) <= 75. && (player[2] - street[2]).abs() < 15.
+}
+
+// The passenger may already be walking out. Never create a parked car on
+// top of them. Probe side streets too, but reject raised freeway lanes.
+fn home_lane(street: Pos, player: Pos, goal: Pos, traffic: &[(u64, Pos, usize)],
+    mut road: impl FnMut(Pos, u32) -> Option<(Pos, f32)>) -> Option<[f32; 4]>
+{
+    if !street_near(player, street) || !valid(goal) { return None; }
+    let mut best = None;
+    let mut nearest = f32::INFINITY;
+    for radius in [0_f32, 16., 32., 48.] {
+        let count = if radius == 0. { 1 } else { 8 };
+        for i in 0..count {
+            let (sin, cos) = (i as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
+            let query = [street[0] + radius * cos, street[1] + radius * sin, street[2]];
+            for flags in [1, 0] {
+                let Some((p, heading)) = road(query, flags) else { continue };
+                let d = dist(p, street);
+                if valid(p) && heading.is_finite() && d <= 55. && d < nearest
+                    && (p[2] - street[2]).abs() < 5. && dist(p, player) >= 8.
+                    && dist(p, goal) >= 50. && !traffic.iter().any(|v| super::dist(v.1, p) < 6.)
+                {
+                    nearest = d;
+                    best = Some([p[0], p[1], p[2], heading]);
+                }
+            }
+        }
+        if nearest <= radius.max(15.) { break; }
+    }
+    best
+}
+
+unsafe fn begin(image: usize, me: Entity, now: u64, command: Command) -> Result<Trip, &'static str> {
+    let (to, rescue, home) = match command {
+        Command::Reserve(to) => {
+            let address = home_address(shopentry::inside_home(), shopentry::owned)
+                .ok_or("Book from inside a home you own.")?;
+            (to, false, Some(address))
+        }
+        Command::Start(to) => (to, false, None),
+        Command::Rescue(to) => (to, true, None),
+        Command::Cancel => return Err("Pickup cancelled."),
+    };
     unsafe {
-        if !crate::modsave::ready() || !super::spawn_allowed(image) || image + DRIVE == 0 || image + super::TASK_PIN == 0 || image + super::TASK_UNPIN == 0 {
+        if !crate::modsave::ready() || !super::spawn_allowed(image) || image + DRIVE == 0 || image + ROAD == 0 || image + super::TASK_PIN == 0 || image + super::TASK_UNPIN == 0 {
             return Err("No driver is available.");
         }
-        if !dispatch_here(rescue, call(image + GET_INTERIOR_FROM_ENTITY, &me)[0] as u32 != 0,
+        if !dispatch_here(rescue, home.is_none() && call(image + GET_INTERIOR_FROM_ENTITY, &me)[0] as u32 != 0,
             call(image + IN_ANY, &[me[0], me[1], 0, 0, 0])[0] & 255 != 0) {
             return Err("Go outside on foot to call a driver.");
         }
-        let from = unplace(&call(image + GET_ENTITY_COORDS, &[me[0], me[1], 1]));
-        let nearest = node(image, from).map(|(p, _)| p);
-        let pickup = if rescue {
-            let curb = patient_curb(from, nearest, None, |q| node(image, q).map(|(p, _)| p),
-                |a, b| air::access_clear(image, a, b, me));
-            tracing::info!("PandaMed: patient {from:.2?}, nearest {nearest:.2?}, curb {curb:.2?}");
-            curb
+        let pickup = if let Some((_, street)) = home {
+            Some(street)
         } else {
-            nearest.filter(|p| pickup_ok(from, *p))
+            let from = unplace(&call(image + GET_ENTITY_COORDS, &[me[0], me[1], 1]));
+            let nearest = node(image, from).map(|(p, _)| p);
+            if rescue {
+                let curb = patient_curb(from, nearest, None, |q| node(image, q).map(|(p, _)| p),
+                    |a, b| air::access_clear(image, a, b, me));
+                tracing::info!("PandaMed: patient {from:.2?}, nearest {nearest:.2?}, curb {curb:.2?}");
+                curb
+            } else {
+                nearest.filter(|p| pickup_ok(from, *p))
+            }
         };
         let Some(pickup) = pickup else {
             return Err("Move closer to a road.");
@@ -804,10 +906,11 @@ unsafe fn begin(image: usize, me: Entity, now: u64, to: Pos, rescue: bool) -> Re
             driver: NONE,
             owner: call(image + THREAD_ID, &[])[0] as u32,
             generation: crate::modsave::generation(),
-            phase: Phase::Loading,
+            phase: if home.is_some() { Phase::Reserved } else { Phase::Loading },
             since: now,
             last: now,
             pickup,
+            pickup_home: home.map(|(key, _)| key),
             location: None,
             goal: to,
             home_door: rescue.then_some(to),
@@ -818,7 +921,7 @@ unsafe fn begin(image: usize, me: Entity, now: u64, to: Pos, rescue: bool) -> Re
             offset_pickup: None,
             site_since: None,
             check_access_at: 0,
-            models: true,
+            models: home.is_none(),
             task: None,
             cancelled: false,
             last_move: now,
@@ -827,8 +930,10 @@ unsafe fn begin(image: usize, me: Entity, now: u64, to: Pos, rescue: bool) -> Re
             approach: ApproachWatch::default(),
             recovery: Recovery::default(),
         };
-        for m in t.models() {
-            call(image + REQUEST, &[mm3(m)]);
+        if t.models {
+            for m in t.models() {
+                call(image + REQUEST, &[mm3(m)]);
+            }
         }
         Ok(t)
     }
@@ -962,6 +1067,25 @@ unsafe fn step(image: usize, native: usize, t: &mut Trip, now: u64) -> Option<&'
             }
             return None;
         }
+        if t.phase == Phase::Reserved {
+            if t.cancelled { return Some("Pickup cancelled."); }
+            if elapsed > 180_000 { return Some("Reservation expired."); }
+            if now < t.check_access_at { return None; }
+            t.check_access_at = now + 250;
+            if !t.pickup_home.is_some_and(shopentry::owned)
+                || call(image + IN_ANY, &[m, n, 0, 0, 0])[0] & 255 != 0 {
+                return Some("Reservation cancelled.");
+            }
+            let player = unplace(&call(image + GET_ENTITY_COORDS, &[m, n, 1]));
+            if !street_near(player, t.pickup) { return None; }
+            for model in t.models() {
+                call(image + REQUEST, &[mm3(model)]);
+            }
+            t.models = true;
+            t.check_access_at = now;
+            t.change(Phase::Loading, now);
+            return None;
+        }
         if t.phase == Phase::Loading {
             if t.cancelled {
                 return Some("Pickup cancelled.");
@@ -972,9 +1096,32 @@ unsafe fn step(image: usize, native: usize, t: &mut Trip, now: u64) -> Option<&'
             if [model, driver_model].iter().any(|m| call(image + READY, &[mm3(m)])[0] & 255 == 0) {
                 return None;
             }
-            let patient = t.rescue.then(|| unplace(&call(image + GET_ENTITY_COORDS, &[m, n, 1])));
-            let Some(at) = approach(image, t.pickup, patient, t.missed_lane) else {
-                return Some("No clear lane. Try another street.");
+            let at = if let Some(key) = t.pickup_home {
+                if now < t.check_access_at { return None; }
+                // A door transition can finish before the street streams.
+                // Allow time for the road and vehicle census to be available.
+                t.check_access_at = now + 500;
+                let player = unplace(&call(image + GET_ENTITY_COORDS, &[m, n, 1]));
+                if !shopentry::owned(key) || call(image + IN_ANY, &[m, n, 0, 0, 0])[0] & 255 != 0 {
+                    return Some("Reservation cancelled.");
+                }
+                if !super::spawn_allowed(image) { return None; }
+                // vehicle_within skips traffic while the player is in a
+                // furnished room. Check one real census for the entire
+                // search, including the full 6 m clearance at the rim.
+                let owner = super::VEHICLE_POOL_OWNER;
+                super::read_u64(image + owner).and_then(|o| super::pool_from(owner.key(), o as usize))?;
+                let traffic = super::vehicles_near(image, t.pickup, 62.);
+                let at = home_lane(t.pickup, player, t.goal, &traffic, |p, flags| node_with_flags(image, p, flags))?;
+                tracing::info!("chauffeur: home {key:08x}, street {:.2?}, car at {at:.2?}", t.pickup);
+                t.pickup = [at[0], at[1], at[2]];
+                at
+            } else {
+                let patient = t.rescue.then(|| unplace(&call(image + GET_ENTITY_COORDS, &[m, n, 1])));
+                let Some(at) = approach(image, t.pickup, patient, t.missed_lane) else {
+                    return Some("No clear lane. Try another street.");
+                };
+                at
             };
             if t.rescue {
                 let spawn = [at[0], at[1], at[2]];
@@ -1022,7 +1169,8 @@ unsafe fn step(image: usize, native: usize, t: &mut Trip, now: u64) -> Option<&'
         t.location = valid(pos).then_some(pos);
         let player = unplace(&call(image + GET_ENTITY_COORDS, &[m, n, 1]));
         let speed = f32::from_bits(call(image + SPEED, &[v, w])[0] as u32);
-        let line = |s: String| shopprompt::offer(Source::Chauffeur, Some((0.0, s)));
+        let priority = if t.pickup_home.is_some() && t.phase == Phase::Waiting { 6. } else { 0. };
+        let line = |s: String| shopprompt::offer(Source::Chauffeur, Some((priority, s)));
         let (booked, client) = (t.pickup, t.client);
         let accessible = |curb| stop_access(player, pos, booked, curb,
             |q| node(image, q).map(|(p, _)| p), |a, b| air::access_clear(image, a, b, client));
@@ -1053,6 +1201,13 @@ unsafe fn step(image: usize, native: usize, t: &mut Trip, now: u64) -> Option<&'
         }
         match t.phase {
             Phase::Seating => {
+                if t.pickup_home.is_some() {
+                    stop(image, t);
+                    call(image + HANDBRAKE, &[v, w, 1]);
+                    menu::status("Your chauffeur is waiting outside. Hold Y by the car.");
+                    t.change(Phase::Waiting, now);
+                    return None;
+                }
                 if t.rescue && t.missed_lane.is_some() && dist(pos, t.pickup) <= 4.
                     && to_site(pos, t.pickup) && speed < 1. {
                     tracing::info!("PandaMed: relief unit at pickup curb {pos:.2?}");
@@ -1161,7 +1316,7 @@ unsafe fn step(image: usize, native: usize, t: &mut Trip, now: u64) -> Option<&'
                         && let Some(old) = t.spawn_curb
                         && dist(pos, player) > 50.
                         && approach(image, goal, Some(player), Some(old)).is_some()
-                        && let Ok(mut replacement) = begin(image, t.client, now, t.goal, true)
+                        && let Ok(mut replacement) = begin(image, t.client, now, Command::Rescue(t.goal))
                     {
                         // No passenger or outstanding task in Approach. Release
                         // the old unit intact, leaving the same rescue active.
@@ -1265,8 +1420,12 @@ unsafe fn step(image: usize, native: usize, t: &mut Trip, now: u64) -> Option<&'
                 let d = dist(player, pos);
                 if seated {
                     t.change(Phase::Boarding, now);
-                } else if elapsed > 100_000 || d > 100.0 {
+                } else if elapsed > (if t.pickup_home.is_some() { 180_000 } else { 100_000 }) || d > 100.0 {
                     return Some("Pickup expired.");
+                } else if t.pickup_home.is_some() && call(image + GET_INTERIOR_FROM_ENTITY, &t.client)[0] as u32 != 0 {
+                    // Never take Hold Y away from the home's only exit or
+                    // board the passenger through a wall beside the car.
+                    shopprompt::offer(Source::Chauffeur, None);
                 } else {
                     let board = if t.rescue && call(image + IN_ANY, &[m, n, 0, 0, 0])[0] & 255 != 0 {
                         line(format!("PandaMed   Exit your vehicle to board.   {d:.0} m"));
@@ -1401,13 +1560,16 @@ unsafe fn road_tick(image: usize, native: usize, me: Entity, now: u64, command: 
     }
     // SAFETY: this is the maker thread. Discard old handles on a world change.
     unsafe {
-        if let Some(Command::Start(to) | Command::Rescue(to)) = command {
-            let rescue = matches!(command, Some(Command::Rescue(_)));
-            match begin(image, me, now, to, rescue) {
+        if let Some(start) = command.filter(|c| !matches!(c, Command::Cancel)) && trip.is_none() {
+            let rescue = matches!(start, Command::Rescue(_));
+            match begin(image, me, now, start) {
                 Ok(t) => {
+                    let reserved = t.pickup_home.is_some();
                     *trip = Some(t);
                     CAR_ACTIVE.store(true, Ordering::Release);
-                    menu::status(if rescue { "PandaMed Platinum   Armored unit en route." } else { "Your driver is on the way." });
+                    menu::status(if rescue { "PandaMed Platinum   Armored unit en route." }
+                        else if reserved { "Car reserved. Leave home within three minutes." }
+                        else { "Your driver is on the way." });
                 }
                 Err(reason) => {
                     if rescue { tracing::warn!("PandaMed: armored dispatch failed: {reason}"); }
@@ -1464,6 +1626,72 @@ unsafe fn road_tick(image: usize, native: usize, me: Entity, now: u64, command: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mina_reserves_only_a_free_car_and_never_turns_a_repeat_press_into_cancel() {
+        assert_eq!(action(CAR, true, None), Some(Request::Reserve));
+        assert_eq!(action(AIR, true, None), None);
+        for key in [CAR, AIR] {
+            assert_eq!(action(CAR, true, Some(key)), None);
+            assert_eq!(action(key, false, Some(key)), Some(Request::Cancel));
+            assert_eq!(action(key, false, None), Some(Request::Call));
+        }
+        assert_eq!(action(AIR, false, Some(CAR)), None);
+    }
+
+    #[test]
+    fn only_owned_homes_can_book_and_gated_homes_use_the_street_gate() {
+        assert!(home_address(None, |_| true).is_none());
+        for way in &shopentry::WAYS {
+            let key = Some(way.key);
+            assert!(home_address(key, |_| false).is_none());
+            let address = home_address(key, |k| k == way.key);
+            assert_eq!(address.is_some(), shopentry::is_home(way), "{}", way.name);
+            if way.name == "Watson Bay House" {
+                let [x, y, z, _] = shopentry::WATSON_GATE;
+                assert_eq!(address, Some((way.key, [x, y, z])));
+            }
+            if way.key == shopentry::STARFISH_MANSION {
+                let [x, y, z, _] = shopentry::STARFISH_GATE;
+                assert_eq!(address, Some((way.key, [x, y, z])));
+            }
+        }
+    }
+
+    #[test]
+    fn the_condo_and_penthouse_wait_for_the_street_before_probing_roads() {
+        for key in [shopentry::VICE_SEVEN_CONDO, 0x01c6_75fb, shopentry::SKY_LOFT] {
+            let (_, street) = home_address(Some(key), |_| true).unwrap();
+            let room = shopentry::WAYS.iter().find(|w| w.key == key).unwrap().interior;
+            assert!(!street_near(room, street));
+            let goal = [street[0] + 400., street[1], street[2]];
+            assert!(home_lane(street, room, goal, &[], |_, _| panic!("premature road query")).is_none());
+            let lane = [street[0] + 12., street[1], street[2]];
+            assert_eq!(home_lane(street, street, goal, &[], |_, _| Some((lane, 95.))),
+                Some([lane[0], lane[1], lane[2], 95.]));
+        }
+    }
+
+    #[test]
+    fn a_waiting_car_avoids_the_owner_occupied_curbs_and_the_flyover() {
+        let street = [120., 10., 2.];
+        let goal = [400., 10., 2.];
+        let parked = [132., 10., 2.];
+        let traffic = [(1, parked, 0)];
+        let lane = home_lane(street, street, goal, &traffic, |q, flags| {
+            if q == street { return Some((parked, 90.)); }
+            if flags == 1 { return Some(([129., 10., 8.], 90.)); }
+            if q[0] < 115. { return Some(([105., 10., 2.], 180.)); }
+            Some(([125., 10., 2.], 0.))
+        });
+        assert_eq!(lane, Some([105., 10., 2., 180.]));
+        for (p, h) in [(parked, 40.), (street, 40.), ([129., 10., 20.], 0.),
+            ([192., 10., 2.], 40.), ([110., 10., 2.], f32::NAN)] {
+            assert!(home_lane(street, street, goal, &traffic, |_, _| Some((p, h))).is_none());
+        }
+        assert!(home_lane(street, street, [180., 10., 2.], &[], |_, _| Some((parked, 0.))).is_none());
+    }
+
     #[test]
     fn little_cuba_runaway_keeps_the_alternate_unit_available() {
         let mut watch = ApproachWatch::default();

@@ -18,6 +18,7 @@ pub(super) fn layout() -> Vec<Extra> {
             heading,
             nosnap: true,
             tilt: 0.,
+            ..Extra::PLAIN
         });
     };
     // The opening is at the model origin, not the centre of the

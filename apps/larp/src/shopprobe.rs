@@ -15,7 +15,7 @@
 //! - `LARP_TEST_SURRENDER=<t>`: hands up (TASK_HANDS_UP) then, cuffs
 //!   (CUFF_PED) 20 s later; the arrest natives logged each second for 40 s.
 //! - `LARP_TEST_CAR=<find t>,<move t>`: a vehicle near the player found at
-//!   the first time (his last one, else the closest within 40 m), put 3 m
+//!   the first time (his last one, else the closest within 80 m), put 3 m
 //!   east of him at the second; getting into a vehicle watched for 30 s.
 //! - `LARP_TEST_CUFF=<t>`: CUFF_PED on the player (an arrest the empire sees).
 //! - `LARP_MONEY_TEST=charge:<n>@<t>|income:<n>@<t>`: the money route itself
@@ -24,7 +24,7 @@
 //!   at t; when the title queues its next save after that, business B is
 //!   asked for <ms> later (a purchase made while the save is under way).
 
-use crate::modaddr::Addr;
+use crate::modaddr::{Addr, internal, vise};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Instant;
@@ -32,29 +32,29 @@ use std::time::Instant;
 use crate::shop::{Item, call};
 use crate::shopmoney::money;
 
-const INVENTORY_ID_FROM_PED: Addr = Addr(0x3e8_a2d0);
-const GET_ENTITY_COORDS: Addr = Addr(0x3c0_9d00);
-const SET_ENTITY_COORDS: Addr = Addr(0x3c1_3760);
-const ITEM_INFO: Addr = Addr(0x3e8_cf10);
-const COUNT_WITH_ITEMID: Addr = Addr(0x3e8_a820);
-const QUEUE_SAVE: Addr = Addr(0x3e8_eb30);
-const SAVE_STATUS: Addr = Addr(0x3e8_7d00);
-const TASK_HANDS_UP: Addr = Addr(0x44c_6a30);
-const CUFF_PED: Addr = Addr(0x44b_d9e0);
-const IS_PLAYER_BEING_ARRESTED: Addr = Addr(0x3e8_bb00);
-const IS_PED_BEING_ARRESTED: Addr = Addr(0x44c_0500);
-const IS_PED_CUFFED: Addr = Addr(0x44c_05e0);
-const GET_WANTED: Addr = Addr(0x3e8_85a0);
-const LAST_VEHICLE: Addr = Addr(0x450_1530);
-const ON_GROUND: Addr = Addr(0x4a9_4020);
-const GETTING_IN: Addr = Addr(0x4bf_5b70);
-const IN_ANY_VEHICLE: Addr = Addr(0x4bf_5e90);
+const INVENTORY_ID_FROM_PED: Addr = vise::INVENTORY::_INVENTORY_GET_INVENTORY_ID_FROM_PED;
+const GET_ENTITY_COORDS: Addr = vise::ENTITY::GET_ENTITY_COORDS;
+const SET_ENTITY_COORDS: Addr = vise::ENTITY::SET_ENTITY_COORDS;
+const ITEM_INFO: Addr = vise::ITEMDATABASE::ITEMDATABASE_FILLOUT_ITEM_INFO;
+const COUNT_WITH_ITEMID: Addr = vise::INVENTORY::_INVENTORY_GET_ITEM_QUANTITY_WITH_ITEMID;
+const QUEUE_SAVE: Addr = vise::MISC::_PLM_QUEUE_SAVEGAME_OPERATION;
+const SAVE_STATUS: Addr = vise::MISC::_GET_STATUS_OF_SAVEGAME_OPERATION;
+const TASK_HANDS_UP: Addr = vise::TASK::TASK_HANDS_UP;
+const CUFF_PED: Addr = vise::TASK::_CUFF_PED;
+const IS_PLAYER_BEING_ARRESTED: Addr = vise::PLAYER::IS_PLAYER_BEING_ARRESTED;
+const IS_PED_BEING_ARRESTED: Addr = vise::TASK::IS_PED_BEING_ARRESTED;
+const IS_PED_CUFFED: Addr = vise::TASK::IS_PED_CUFFED;
+const GET_WANTED: Addr = vise::PLAYER::GET_PLAYER_WANTED_LEVEL;
+const LAST_VEHICLE: Addr = vise::PLAYER::GET_PLAYERS_LAST_VEHICLE;
+const ON_GROUND: Addr = vise::VEHICLE::SET_VEHICLE_ON_GROUND_PROPERLY;
+const GETTING_IN: Addr = vise::PED::IS_PED_GETTING_INTO_A_VEHICLE;
+const IN_ANY_VEHICLE: Addr = vise::PED::IS_PED_IN_ANY_VEHICLE;
 /// The save-operation queue [D: all04/all05].
-const RING: Addr = Addr(0x78c_cca0);
-const RING_COUNT: Addr = Addr(0x78c_cd68);
-const RING_INDEX: Addr = Addr(0x78c_cd60);
-const SLOTS: [Addr; 4] = [Addr(0x78b_26c0), Addr(0x78b_26e0), Addr(0x78b_2730), Addr(0x78b_2748)];
-const SLOT_POINTERS: [Addr; 2] = [Addr(0x78b_2680), Addr(0x78b_2688)];
+const RING: Addr = internal::SAVE_RING;
+const RING_COUNT: Addr = internal::SAVE_RING_COUNT;
+const RING_INDEX: Addr = internal::SAVE_RING_INDEX;
+const SLOTS: [Addr; 4] = [internal::SAVE_SLOT0, internal::SAVE_SLOT1, internal::SAVE_SLOT2, internal::SAVE_SLOT3];
+const SLOT_POINTERS: [Addr; 2] = [internal::SAVE_SLOT_POINTER0, internal::SAVE_SLOT_POINTER1];
 
 #[cfg(target_os = "linux")]
 use larp_loader::win::{GetCurrentProcess, ReadProcessMemory};
@@ -277,7 +277,7 @@ unsafe fn step(image: usize, handler: usize, s: &mut State, now: u64) -> bool {
             // (runs 554 and 665: the title crashed inside it, image+0x4aad563).
             if found.is_none() {
                 let pos = [f32::from_bits(r[0] as u32), f32::from_bits((r[0] >> 32) as u32), f32::from_bits(r[1] as u32)];
-                let mut near = crate::shoprooms::vehicles_near(image, pos, 40.0);
+                let mut near = crate::shoprooms::vehicles_near(image, pos, 80.0);
                 near.sort_by(|a, b| {
                     let d = |p: [f32; 3]| (p[0] - pos[0]).powi(2) + (p[1] - pos[1]).powi(2);
                     d(a.1).total_cmp(&d(b.1))
@@ -491,10 +491,10 @@ unsafe fn bag_probe(image: usize) {
         // SAFETY: by contract; natives that only read the item database.
         let (any, pocket, slot, loot) = unsafe {
             (
-                call(image + Addr(0x3e8_d940), &[u64::from(id), u64::from(SLOT_ANY), 0])[0] as i32,
-                call(image + Addr(0x3e8_d940), &[u64::from(id), u64::from(POCKET), 0])[0] as i32,
-                call(image + Addr(0x3e8_d4c0), &[u64::from(id), u64::from(CHARACTER), 0])[0] as u32,
-                call(image + Addr(0x44c_b750), &[u64::from(id), 0])[0] & 0xff,
+                call(image + vise::ITEMDATABASE::_ITEMDATABASE_GET_ITEM_MAX_COUNT_IN_SLOT, &[u64::from(id), u64::from(SLOT_ANY), 0])[0] as i32,
+                call(image + vise::ITEMDATABASE::_ITEMDATABASE_GET_ITEM_MAX_COUNT_IN_SLOT, &[u64::from(id), u64::from(POCKET), 0])[0] as i32,
+                call(image + vise::ITEMDATABASE::_ITEMDATABASE_GET_DEFAULT_ITEM_SLOT, &[u64::from(id), u64::from(CHARACTER), 0])[0] as u32,
+                call(image + vise::UNLOCK::_UNLOCK_IS_LOOTABLE, &[u64::from(id), 0])[0] & 0xff,
             )
         };
         tracing::info!("probe bag: {name} {id:08x}: max in any slot {any}, in the pocket {pocket}; the character item's slot for it {slot:08x}; lootable {loot}");
@@ -511,7 +511,7 @@ unsafe fn bag_items(image: usize, inventory: u32) -> Vec<(Item, u32)> {
     unsafe {
         let mut key = [0u32; 16];
         let mut res = [0u32; 64];
-        let ok = call(image + Addr(0x3e8_a200), &[u64::from(inventory), key.as_mut_ptr() as u64, 0x48c5_8e62, 0xa121_2100, res.as_mut_ptr() as u64]);
+        let ok = call(image + vise::INVENTORY::INVENTORY_GET_GUID_FROM_ITEMID, &[u64::from(inventory), key.as_mut_ptr() as u64, 0x48c5_8e62, 0xa121_2100, res.as_mut_ptr() as u64]);
         if ok[0] & 0xff == 0 || res[0] != 0x8000_0000 {
             return out;
         }
@@ -596,7 +596,7 @@ unsafe fn bag_test(image: usize, inventory: u32, s: &mut State, now: u64) {
 /// *(title+0xabb75a0), entries at +0x58 with a u16 count at +0x60, 0x68 bytes
 /// each, sorted by id at +0; X = entry+8, R = *X]. Read only.
 fn def_entry(image: usize, id: u32) -> Option<usize> {
-    let t = read_u64(image + Addr(0xabb_75a0))? as usize;
+    let t = read_u64(image + internal::SAVE_STATE)? as usize;
     let base = read_u64(t + 0x58)? as usize;
     let n = read_u32(t + 0x60)? as usize & 0xffff;
     let (mut lo, mut hi) = (0usize, n);
@@ -635,7 +635,7 @@ fn def_lists(e: usize) -> Option<(Vec<(u32, i16, u32)>, Vec<u32>, Vec<(i64, u32)
 /// *(title+0xabb75a0)+0xb0 (count +0xb8): placement definitions;
 /// FUN_143338db0 at +0x98 (count +0xa0): paths]: entry+8.
 fn table_find(image: usize, at: usize, count_at: usize, key: u32) -> Option<usize> {
-    let t = read_u64(image + Addr(0xabb_75a0))? as usize;
+    let t = read_u64(image + internal::SAVE_STATE)? as usize;
     let base = read_u64(t + at)? as usize;
     let n = read_u32(t + count_at)? as usize & 0xffff;
     let (mut lo, mut hi) = (0usize, n);
@@ -727,7 +727,7 @@ unsafe fn bag_place(image: usize, inventory: u32, s: &mut State, now: u64) {
             }
             let mut key = [0u32; 16];
             let mut res = [0u32; 64];
-            let ok = call(image + Addr(0x3e8_a200), &[u64::from(inventory), key.as_mut_ptr() as u64, 0x48c5_8e62, 0xa121_2100, res.as_mut_ptr() as u64]);
+            let ok = call(image + vise::INVENTORY::INVENTORY_GET_GUID_FROM_ITEMID, &[u64::from(inventory), key.as_mut_ptr() as u64, 0x48c5_8e62, 0xa121_2100, res.as_mut_ptr() as u64]);
             let mut found: Vec<(Item, u32, i16, u32)> = Vec::new();
             if ok[0] & 0xff != 0 && res[0] == 0x8000_0000 {
                 let mut queue = vec![([res[0], res[1], res[2], res[3]], 0usize)];
@@ -751,7 +751,7 @@ unsafe fn bag_place(image: usize, inventory: u32, s: &mut State, now: u64) {
                 tracing::info!("probe bag place: {seen} items walked; drugs fit slots {fits:x?}; containers with such a slot: {:?}", found.iter().map(|f| format!("item {:08x} {:08x}:{:08x} in slot {:08x} of {:08x}:{:08x}: has slot {:08x} (max items {}, max count {})", f.0.id, f.0.guid[2], f.0.guid[3], f.0.slot, f.0.parent[2], f.0.parent[3], f.1, f.2, f.3)).collect::<Vec<_>>());
             }
             // Which item kinds have such a slot at all.
-            let t = read_u64(image + Addr(0xabb_75a0)).unwrap_or(0) as usize;
+            let t = read_u64(image + internal::SAVE_STATE).unwrap_or(0) as usize;
             let base = read_u64(t + 0x58).unwrap_or(0) as usize;
             let n = read_u32(t + 0x60).unwrap_or(0) as usize & 0xffff;
             let mut kinds = Vec::new();

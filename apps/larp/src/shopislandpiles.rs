@@ -61,6 +61,7 @@ fn piece(name: &str, x: f32, y: f32, z: f32, heading: f32) -> Extra {
         heading: heading.rem_euclid(360.),
         nosnap: true,
         tilt: 0.,
+        ..Extra::PLAIN
     }
 }
 

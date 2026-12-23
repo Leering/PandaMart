@@ -25,6 +25,7 @@
 //! night safe / bigger stockroom), as the phone would; `t` as
 //! shopgoto::moment (`w<s>` after the world began).
 
+use crate::modaddr::vise;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU8, Ordering};
 
@@ -502,7 +503,7 @@ pub(crate) fn ask(key: u32) {
     menu::status_args("Paying {0} for the {1} at {2}.", &[&money(i64::from(price)), &lower(&name), &place]);
 }
 
-const INVENTORY_ID_FROM_PED: crate::modaddr::Addr = crate::modaddr::Addr(0x3e8_a2d0);
+const INVENTORY_ID_FROM_PED: crate::modaddr::Addr = vise::INVENTORY::_INVENTORY_GET_INVENTORY_ID_FROM_PED;
 
 /// Starts an asked purchase and settles a finished one (the shop's hook).
 ///

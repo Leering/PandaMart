@@ -18,7 +18,7 @@
 //! phone would; `LARP_BRIBES_WANTED=<stars>@w<s>` raises the wanted level (a
 //! test of the clear); `LARP_BRIBES_MINUTES=<m>` shortens the look-away.
 
-use crate::modaddr::Addr;
+use crate::modaddr::{Addr, vise};
 use crate::shopconfig::{self as cfg, K};
 use crate::shopmoney::{Ask, money};
 use crate::shopprompt::Source;
@@ -29,18 +29,18 @@ use std::time::{Duration, Instant};
 use super::{call, place, read, token_of, u64_at, unplace, vehicles_near, with_program, Rooms, ENTITY_HANDLE, TASK_PIN, TASK_UNPIN};
 
 /// GET_PLAYER_WANTED_LEVEL (ped 2) -> i32.
-pub(super) const GET_WANTED: Addr = Addr(0x3e8_85a0);
+pub(super) const GET_WANTED: Addr = vise::PLAYER::GET_PLAYER_WANTED_LEVEL;
 /// CLEAR_PLAYER_WANTED_LEVEL (ped 2).
-const CLEAR_WANTED: Addr = Addr(0x3e8_3400);
+const CLEAR_WANTED: Addr = vise::PLAYER::CLEAR_PLAYER_WANTED_LEVEL;
 /// SET_PLAYER_WANTED_LEVEL (ped 2, level): the test switch's raise.
-const SET_WANTED: Addr = Addr(0x3e9_1db0);
+const SET_WANTED: Addr = vise::PLAYER::SET_PLAYER_WANTED_LEVEL;
 /// SET_MAX_WANTED_LEVEL (int) and GET_MAX_WANTED_LEVEL ().
-const SET_MAX_WANTED: Addr = Addr(0x3e9_0b70);
-const GET_MAX_WANTED: Addr = Addr(0x3e8_6760);
+const SET_MAX_WANTED: Addr = vise::PLAYER::SET_MAX_WANTED_LEVEL;
+const GET_MAX_WANTED: Addr = vise::PLAYER::GET_MAX_WANTED_LEVEL;
 /// SET_POLICE_IGNORE_PLAYER (ped 2, bool) (vise: toggles CWanted+0x10 bit 11).
-const POLICE_IGNORE: Addr = Addr(0x3e9_0ff0);
+const POLICE_IGNORE: Addr = vise::PLAYER::SET_POLICE_IGNORE_PLAYER;
 /// GET_INVENTORY_ID_FROM_PED (ped 2): the money's inventory.
-const INVENTORY_ID_FROM_PED: Addr = Addr(0x3e8_a2d0);
+const INVENTORY_ID_FROM_PED: Addr = vise::INVENTORY::_INVENTORY_GET_INVENTORY_ID_FROM_PED;
 
 /// The rows' keys ("BR").
 pub(crate) const CLEAR: u32 = 0x4252_0001;
@@ -54,23 +54,23 @@ fn grace_secs() -> u64 {
 
 /// MAP::IS_WAYPOINT_ACTIVE () and _GET_WAYPOINT_COORDS () -> a vector (two
 /// cells), as CptnTrainer's "teleport to waypoint" reads them (vise's table).
-const IS_WAYPOINT: Addr = Addr(0x44c_0de0);
-const WAYPOINT_COORDS: Addr = Addr(0x44b_e440);
+const IS_WAYPOINT: Addr = vise::MAP::IS_WAYPOINT_ACTIVE;
+const WAYPOINT_COORDS: Addr = vise::MAP::_GET_WAYPOINT_COORDS;
 /// HUD::_SET_NEW_WAYPOINT_AT_COORD (x, y, z, i32): the test switch's marker.
-const SET_WAYPOINT: Addr = Addr(0x44c_3730);
+const SET_WAYPOINT: Addr = vise::HUD::_SET_NEW_WAYPOINT_AT_COORD;
 /// The vehicle density multipliers for this frame (f32).
-const VEHICLE_DENSITY: Addr = Addr(0x4a9_2990);
-const RANDOM_VEHICLE_DENSITY: Addr = Addr(0x4a9_0fd0);
+const VEHICLE_DENSITY: Addr = vise::VEHICLE::SET_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME;
+const RANDOM_VEHICLE_DENSITY: Addr = vise::VEHICLE::SET_RANDOM_VEHICLE_DENSITY_MULTIPLIER_THIS_FRAME;
 /// Entities: coordinates, the driver's seat, mission entity, deletes.
-const GET_COORDS: Addr = Addr(0x3c0_9d00);
-const PED_IN_SEAT: Addr = Addr(0x4a8_5110);
-const IS_MISSION_ENTITY: Addr = Addr(0x3c0_d820);
-const SET_MISSION_ENTITY: Addr = Addr(0x3c1_2f00);
-const DELETE_VEHICLE: Addr = Addr(0x4a8_0530);
-const DELETE_PED: Addr = Addr(0x4bc_9280);
+const GET_COORDS: Addr = vise::ENTITY::GET_ENTITY_COORDS;
+const PED_IN_SEAT: Addr = vise::VEHICLE::GET_PED_IN_VEHICLE_SEAT;
+const IS_MISSION_ENTITY: Addr = vise::ENTITY::IS_ENTITY_A_MISSION_ENTITY;
+const SET_MISSION_ENTITY: Addr = vise::ENTITY::SET_ENTITY_AS_MISSION_ENTITY;
+const DELETE_VEHICLE: Addr = vise::VEHICLE::DELETE_VEHICLE;
+const DELETE_PED: Addr = vise::PED::DELETE_PED;
 /// Closest road node with heading, and properties of that node.
-const CLOSEST_NODE_HEADING: Addr = Addr(0x445_dbe0);
-const NODE_PROPERTIES: Addr = Addr(0x445_f610);
+const CLOSEST_NODE_HEADING: Addr = vise::PATH::GET_CLOSEST_VEHICLE_NODE_WITH_HEADING;
+const NODE_PROPERTIES: Addr = vise::PATH::GET_VEHICLE_NODE_PROPERTIES;
 
 /// Part b: police cars across the side roads: "lowline" (0xe72c86983fef4c16),
 /// the model of the patrol cars _IS_LAW_ENFORCEMENT_VEHICLE names (run 782),
@@ -86,15 +86,15 @@ const LOWLINE: u64 = 0xe72c_8698_3fef_4c16;
 /// model with its own police look (run 787: none of the lowline's four presets
 /// sets the law flag, and the made lowlines look plain).
 const RIOT: u64 = 0x0bb9_fdef_c4bd_e3db;
-const GET_PRESETS: Addr = Addr(0x4a8_5620);
-const APPLY_PRESET: Addr = Addr(0x4a7_e950);
+const GET_PRESETS: Addr = vise::VEHICLE::_GET_POSSIBLE_PRESETS_FOR_VEHICLE;
+const APPLY_PRESET: Addr = vise::VEHICLE::_APPLY_VEHICLE_PRESET_BY_HASH;
 /// The police preset: 0 not looked for yet, u32::MAX none found.
 static POLICE_PRESET: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 /// The lowline's possible presets and the next to give (run 787: four,
 /// none sets the law flag; the cars get them in turn, to see the look).
 static PRESETS: Mutex<(Vec<u32>, usize)> = Mutex::new((Vec::new(), 0));
-/// _IS_LAW_ENFORCEMENT_VEHICLE (vehicle 2) [0x1A222320871FDED3, CptnTrainer's].
-const IS_LAW_VEHICLE: Addr = Addr(0x4a8_9010);
+/// _IS_LAW_ENFORCEMENT_VEHICLE (vehicle 2) [VEHICLE::_IS_LAW_ENFORCEMENT_VEHICLE, CptnTrainer's].
+const IS_LAW_VEHICLE: Addr = vise::VEHICLE::_IS_LAW_ENFORCEMENT_VEHICLE;
 /// The officers by the vehicles (vise 64e08a1 leads): s_m_x_pg_policeambient_00,
 /// armed with lo_police_officer, standing with "stand_police_guard"; made as the
 /// house staff are (VI_CREATE_PED_FROM_MODEL_ASYNC, shopstaff.rs cells).
@@ -104,16 +104,16 @@ const OFFICER: u64 = 0x9a48_388b_0ad1_e29f;
 /// size +0x10, the item hashes' low 4 bytes from +0x28), ADD_MOD_ITEM_TO_VEHICLE
 /// (vehicle, item, false), REMOVE_MOD_ITEM_FROM_VEHICLE (vehicle, item). An
 /// ambient police lowline's items are read once a session and given to ours.
-const GET_MOD_ITEMS: Addr = Addr(0x4a8_44f0);
-const ADD_MOD_ITEM: Addr = Addr(0x4a7_e390);
-const REMOVE_MOD_ITEM: Addr = Addr(0x4a8_cf40);
+const GET_MOD_ITEMS: Addr = vise::VEHICLE::_GET_MOD_ITEMS_ON_VEHICLE;
+const ADD_MOD_ITEM: Addr = vise::VEHICLE::_ADD_MOD_ITEM_TO_VEHICLE;
+const REMOVE_MOD_ITEM: Addr = vise::VEHICLE::_REMOVE_MOD_ITEM_FROM_VEHICLE;
 static POLICE_ITEMS: Mutex<Vec<u32>> = Mutex::new(Vec::new());
 /// _GET_PREDEFINED_VEHICLE_HASH (vehicle, bool) -> i32 and _GET_ALL_VEHICLE_TAGS
 /// (vehicle, out u64) [vise leads]; the variations our lowlines are made with
 /// in turn (create cell 3's low half; run 855: the police lowline's mod items
 /// read as none).
-const PREDEFINED_HASH: Addr = Addr(0x4a8_5680);
-const ALL_TAGS: Addr = Addr(0x4a8_1be0);
+const PREDEFINED_HASH: Addr = vise::VEHICLE::_GET_PREDEFINED_VEHICLE_HASH;
+const ALL_TAGS: Addr = vise::VEHICLE::_GET_ALL_VEHICLE_TAGS;
 static VARIATIONS: Mutex<(Vec<u32>, usize)> = Mutex::new((Vec::new(), 0));
 /// The law vehicle models seen this session (road cars only), for
 /// LARP_BRIBES_ROAD_MODEL=law: the spots get them in turn (the lead: a
@@ -122,41 +122,41 @@ static LAW_MODELS: Mutex<Vec<u64>> = Mutex::new(Vec::new());
 static LAW_TURN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 /// _SET_VEHICLE_SPECIAL_LIGHTS (vehicle, on) and _SET_EMERGENCY_VEHICLE_SIREN_STATE
 /// (vehicle, state 0-5, sub mode 0-2, i32) [vise leads]: the light bar on.
-const SPECIAL_LIGHTS: Addr = Addr(0x4a9_4780);
-const EMERGENCY_SIREN_STATE: Addr = Addr(0x4a8_f360);
+const SPECIAL_LIGHTS: Addr = vise::VEHICLE::_SET_VEHICLE_SPECIAL_LIGHTS;
+const EMERGENCY_SIREN_STATE: Addr = vise::VEHICLE::_SET_EMERGENCY_VEHICLE_SIREN_STATE;
 /// AUDIO::SET_SIREN_WITH_NO_DRIVER (vehicle, on) [vise]: run 861's vans showed
 /// no light at dusk; an empty vehicle may need it for its lights.
-const SIREN_NO_DRIVER: Addr = Addr(0x4bf_9430);
+const SIREN_NO_DRIVER: Addr = vise::AUDIO::SET_SIREN_WITH_NO_DRIVER;
 const OFFICER_LOADOUT: u32 = 0xadbc_0c67;
 const OFFICER_STANCE: u32 = 0x7973_21eb;
 const PED_TASK: u64 = 0x50c4_00f3_3d4a_0d55;
-const CREATE_PED: Addr = Addr(0x4bc_8dc0);
-const BLOCK_EVENTS: Addr = Addr(0x4bd_5cb0);
-const KEEP_TASK: Addr = Addr(0x4bd_95e0);
-const SCENARIO_IN_PLACE: Addr = Addr(0x44c_85f0);
-const SET_REL: Addr = Addr(0x4bd_a5d0);
+const CREATE_PED: Addr = vise::PED::_CREATE_PED_OUTFIT;
+const BLOCK_EVENTS: Addr = vise::PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS;
+const KEEP_TASK: Addr = vise::PED::SET_PED_KEEP_TASK;
+const SCENARIO_IN_PLACE: Addr = vise::TASK::TASK_START_SCENARIO_IN_PLACE_HASH;
+const SET_REL: Addr = vise::PED::SET_PED_RELATIONSHIP_GROUP_HASH;
 const REL_PLAYER_ALLY: u32 = 0xa448_ef1c;
-/// _0xCC532654BF7AE433 (CptnTrainer's IS_PED_A_COP; ped 2) -> bool.
-const IS_PED_A_COP: Addr = Addr(0x3e8_c080);
-const IS_A_PLAYER: Addr = Addr(0x4bc_fb50);
-const DEAD_OR_DYING: Addr = Addr(0x4bd_0030);
-const CLEAR_NOW: Addr = Addr(0x44b_d5c0);
-const SET_ROTATION: Addr = Addr(0x3c1_4d00);
+/// PED::_IS_PED_A_COP (CptnTrainer's IS_PED_A_COP; ped 2) -> bool.
+const IS_PED_A_COP: Addr = vise::PED::_IS_PED_A_COP;
+const IS_A_PLAYER: Addr = vise::PED::IS_PED_A_PLAYER;
+const DEAD_OR_DYING: Addr = vise::PED::IS_PED_DEAD_OR_DYING;
+const CLEAR_NOW: Addr = vise::TASK::CLEAR_PED_TASKS_IMMEDIATELY;
+const SET_ROTATION: Addr = vise::ENTITY::SET_ENTITY_ROTATION;
 const MAX_BLOCKS: usize = 20;
 /// VI_CREATE_VEHICLE_ASYNC as the cruise ship's boat is made (shopcruise.rs).
-const CREATE_VEHICLE: Addr = Addr(0x4a8_0260);
+const CREATE_VEHICLE: Addr = vise::VEHICLE::_CREATE_VEHICLE_FROM_SETUP_ASYNC;
 const VEHICLE_TASK: u64 = 0xb160_382e_3f59_ff92;
-const DOES_EXIST: Addr = Addr(0x3c0_7510);
-const FREEZE: Addr = Addr(0x3c0_8a00);
-const ON_GROUND: Addr = Addr(0x4a9_4020);
+const DOES_EXIST: Addr = vise::ENTITY::DOES_ENTITY_EXIST;
+const FREEZE: Addr = vise::ENTITY::FREEZE_ENTITY_POSITION;
+const ON_GROUND: Addr = vise::VEHICLE::SET_VEHICLE_ON_GROUND_PROPERLY;
 /// SET_VEHICLE_SIREN (vehicle, on), SET_VEHICLE_HAS_MUTED_SIRENS (vehicle,
 /// on): the lights without the sound; SET_VEHICLE_ENGINE_ON, _DOORS_LOCKED.
-const SIREN: Addr = Addr(0x4a9_4660);
-const MUTED_SIRENS: Addr = Addr(0x4a9_3600);
-const ENGINE_ON: Addr = Addr(0x4a9_3160);
-const DOORS_LOCKED: Addr = Addr(0x4a9_2fe0);
+const SIREN: Addr = vise::VEHICLE::SET_VEHICLE_SIREN;
+const MUTED_SIRENS: Addr = vise::VEHICLE::SET_VEHICLE_HAS_MUTED_SIRENS;
+const ENGINE_ON: Addr = vise::VEHICLE::SET_VEHICLE_ENGINE_ON;
+const DOORS_LOCKED: Addr = vise::VEHICLE::SET_VEHICLE_DOORS_LOCKED;
 /// GET_VEHICLE_CLASS_FROM_NAME (model): logged once (18: emergency).
-const CLASS_FROM_NAME: Addr = Addr(0x4a8_6280);
+const CLASS_FROM_NAME: Addr = vise::VEHICLE::GET_VEHICLE_CLASS_FROM_NAME;
 
 type Point = [f32; 3];
 type Spot = (Point, f32, [f32; 4]);
@@ -233,42 +233,42 @@ fn f(v: f32) -> u64 {
 /// The test switch's weapon for a real offence: _GIVE_WEAPON_COLLECTION_TO_PED
 /// (ped 2, loadout, stage), GET_BEST_PED_WEAPON, SET_CURRENT_PED_WEAPON (as the
 /// bodyguards are armed, shopguards.rs).
-const GIVE_LOADOUT: Addr = Addr(0x4a8_7ea0);
-const BEST_WEAPON: Addr = Addr(0x4a8_21a0);
-const SET_WEAPON: Addr = Addr(0x4a8_eca0);
+const GIVE_LOADOUT: Addr = vise::WEAPON::_GIVE_WEAPON_COLLECTION_TO_PED;
+const BEST_WEAPON: Addr = vise::WEAPON::GET_BEST_PED_WEAPON;
+const SET_WEAPON: Addr = vise::WEAPON::SET_CURRENT_PED_WEAPON;
 const LOADOUT_STAGE: u32 = 0x0665_32dd;
 /// LAW::GET_WANTED_SCORE (ped 2) -> i32: the wanted state's score (+0x5f28,
 /// beside the level at +0x5f2c; the title's own read). Logged with the level:
 /// runs 767 and 776 showed a red star and a red map after a clear while the
 /// level read 0.
-const GET_WANTED_SCORE: Addr = Addr(0x3e8_8620);
+const GET_WANTED_SCORE: Addr = vise::LAW::GET_WANTED_SCORE;
 /// LAW::_GET_WANTED_INCIDENT_FOR_PED (ped 2, i32, bool) -> incident id, and
 /// LAW::_DISCARD_CRIMES_OF_PED (ped 2) [vise: estimate low]: the red star and
 /// red map that stay after a clear (runs 767, 776) may be an open incident;
 /// LARP_BRIBES_DISCARD=1 discards his crimes after a paid clear (a test).
-const INCIDENT_FOR_PED: Addr = Addr(0x3e8_8160);
+const INCIDENT_FOR_PED: Addr = vise::LAW::_GET_WANTED_INCIDENT_FOR_PED;
 /// The test switch's patrol car theft (LARP_BRIBES_STEAL): the entity's
 /// heading, speed and place.
-const GET_HEADING: Addr = Addr(0x3c0_9ed0);
-const SET_HEADING: Addr = Addr(0x3c1_3b80);
-const SPEED: Addr = Addr(0x3c0_a900);
-const SET_COORDS: Addr = Addr(0x3c1_3760);
-const DISCARD_CRIMES: Addr = Addr(0x3e8_3c20);
+const GET_HEADING: Addr = vise::ENTITY::GET_ENTITY_HEADING;
+const SET_HEADING: Addr = vise::ENTITY::SET_ENTITY_HEADING;
+const SPEED: Addr = vise::ENTITY::GET_ENTITY_SPEED;
+const SET_COORDS: Addr = vise::ENTITY::SET_ENTITY_COORDS;
+const DISCARD_CRIMES: Addr = vise::LAW::_DISCARD_CRIMES_OF_PED;
 /// vise's "wipe all heat and ID" order (design\VISE-UPDATE-2026-12-12.md 2, lead
 /// 5), done at every paid clear: LAW::_CLEAR_CRIME_RECORD_FOR_PED (ped, true),
 /// _ABSOLVE_PED_CRIMES (ped, 0, handle 0), _ABSOLVE_PED_FROM_WITNESSES (ped,
 /// 0, true), _ABSOLVE_PED_RECOGNITION (ped, 0, handle 0), then
 /// _END_LAW_RESPONSE_FOR_PED (ped): the owner's play, a level back 1.5 s after
 /// a paid clear during a guard fight.
-const CLEAR_RECORD: Addr = Addr(0x3e8_2fa0);
-const ABSOLVE_CRIMES: Addr = Addr(0x3c0_40e0);
-const ABSOLVE_WITNESSES: Addr = Addr(0x3c0_4150);
-const ABSOLVE_RECOGNITION: Addr = Addr(0x3c0_41b0);
-const END_LAW_RESPONSE: Addr = Addr(0x3e8_24f0);
+const CLEAR_RECORD: Addr = vise::LAW::_CLEAR_CRIME_RECORD_FOR_PED;
+const ABSOLVE_CRIMES: Addr = vise::LAW::_ABSOLVE_PED_CRIMES;
+const ABSOLVE_WITNESSES: Addr = vise::LAW::_ABSOLVE_PED_FROM_WITNESSES;
+const ABSOLVE_RECOGNITION: Addr = vise::LAW::_ABSOLVE_PED_RECOGNITION;
+const END_LAW_RESPONSE: Addr = vise::LAW::_END_LAW_RESPONSE_FOR_PED;
 /// LAW::_SET_WANTED_ACTION_IGNORED_FOR_PED (ped, b): his actions bring no
 /// stars; on while a clear's time to get away, the look-away or the road
 /// holds (vise sets it each tick on the player).
-const ACTION_IGNORED: Addr = Addr(0x3e9_1860);
+const ACTION_IGNORED: Addr = vise::LAW::_SET_WANTED_ACTION_IGNORED_FOR_PED;
 /// Whether ACTION_IGNORED is on now (set off once when nothing holds).
 static IGNORED_ON: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 /// The cruise ship's owner is on the moored ship's decks (shopcruise.rs sets
@@ -287,8 +287,8 @@ pub(crate) fn ship_hold(on: bool) {
 }
 /// LO_MISSION_DEFAULT_PISTOL.
 const PISTOL_LOADOUT: u32 = 0x8db3_5c42;
-pub(super) const IN_ANY_VEHICLE: Addr = Addr(0x4bf_5e90);
-const VEHICLE_USING: Addr = Addr(0x4bf_5050);
+pub(super) const IN_ANY_VEHICLE: Addr = vise::PED::IS_PED_IN_ANY_VEHICLE;
+const VEHICLE_USING: Addr = vise::PED::GET_VEHICLE_PED_IS_USING;
 
 /// Clearing the road to a marker `metres` away: $5,000 and $10 a metre,
 /// to the nearest $500, at most $60,000 (the lead's figures; shopconfig's).
@@ -1518,7 +1518,7 @@ impl Plan {
 // The camera can turn between road surveys and while a car is being
 // made. Read its actual yaw at the instant a placement is requested.
 unsafe fn camera_yaw(image: usize) -> Option<f32> {
-    let camera = image + Addr(0x3cd_1fc0); // GET_GAMEPLAY_CAM_ROT, same as deck::look
+    let camera = image + vise::CAMERA::GET_GAMEPLAY_CAM_ROT; // GET_GAMEPLAY_CAM_ROT, same as deck::look
     (camera != 0).then(|| unsafe { unplace(&call(camera, &[2]))[2] })
         .filter(|v| v.is_finite()).map(|v| if v.abs() > std::f32::consts::TAU + 0.01 { v.to_radians() } else { v })
 }
@@ -1793,7 +1793,7 @@ pub(super) unsafe fn makers(image: usize, s: &mut Rooms, now: u64, pos: Point) {
                 // (Each car a state 1-5 in turn: which lights the bar.)
                 let state = (index % 5 + 1) as u64;
                 call(image + EMERGENCY_SIREN_STATE, &[e[0], e[1], state, 1, 0]);
-                tracing::info!("bribes: car {} siren state {state}; siren on {}", index + 1, call(image + Addr(0x4a8_a7e0), &[e[0], e[1]])[0] & 0xff);
+                tracing::info!("bribes: car {} siren state {state}; siren on {}", index + 1, call(image + vise::VEHICLE::IS_VEHICLE_SIREN_ON, &[e[0], e[1]])[0] & 0xff);
                 call(image + DOORS_LOCKED, &[e[0], e[1], 2]);
                 b.posts[index].car = e;
                 b.posts[index].retry = 0;

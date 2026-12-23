@@ -2,10 +2,11 @@
 //! The airport warns first, then starts a separate police incident.
 //! Decline the warning while the player is still completely clean.
 //! No wanted ceiling, ignore flag, crime record edits or timed grace.
+use crate::modaddr::vise;
 use super::{Addr, CLEAR_WANTED, call};
 
-const DISPATCH: Addr = Addr(0x3e8_4fa0);
-const AREA: Addr = Addr(0x4bd_2410);
+const DISPATCH: Addr = vise::LAW::_GET_CRIME_DISPATCH_TYPE_FOR_PLAYER;
+const AREA: Addr = vise::LAW::_IS_TRESPASSING_IN_ANY_AREA;
 // The north strip shows this warning about six seconds before
 // airport_law_response. Never clear the active response or existing stars.
 const WARNING: u32 = 0x51b1_978e;

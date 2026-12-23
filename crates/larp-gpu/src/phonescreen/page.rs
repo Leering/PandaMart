@@ -73,6 +73,13 @@ impl Row {
     }
 }
 
+/// What a page sells, and the price it shows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Offer {
+    pub key: u32,
+    pub price: u64,
+}
+
 /// A page: its title, its rows (all of them; the page scrolls to keep the
 /// chosen one in view), the chosen row, an optional picture above the
 /// rows, an optional notice, and a line at the bottom.
@@ -127,6 +134,9 @@ pub struct Page {
     pub kicker: Option<String>,
     /// What the back mark goes back to, beside it ("Homes"); none: the mark alone.
     pub back_to: Option<String>,
+    /// Not drawn: the rows say it. It goes with the picture to the phone's
+    /// screen, so that a payment can ask how long this price has been there.
+    pub offer: Option<Offer>,
 }
 
 /// The screen's width in units: every length below is in these (320 makes

@@ -171,6 +171,196 @@ fn same_floor(z: f32, floor: f32) -> bool {
     (z - floor).abs() <= 0.16
 }
 
+const PERSON: Body = Body { radius: 0.35, half_length: 0.35, forward: 0., height: 1.9 };
+const GUEST: Body = Body { radius: 0.48, half_length: 0.48, forward: 0., height: 1.93 };
+
+// Collision probes do not see resting pets or pending creation tasks.
+// Reserve both, using the selected placement rather than the nominal post.
+fn hits_resident(
+    staff: &[Staff],
+    home: u32,
+    mover: Option<Handle>,
+    body: Body,
+    at: [f32; 4],
+    shape: impl Fn(usize) -> Body,
+) -> bool {
+    staff.iter().any(|other| {
+        let p = &POSTS[other.post];
+        if Some(other.entity) == mover || p.home != home
+            || (other.entity == [0; 2] && other.task.is_none())
+        {
+            return false;
+        }
+        let mut there = p.at;
+        if let Some(pos) = other.at {
+            there[..2].copy_from_slice(&pos[..2]);
+            if p.is_pet() { there[2] = pos[2]; }
+        }
+        let mut other_body = other.variant.map_or(PERSON, &shape);
+        // Domestic pets can have turned away from their original heading.
+        if other.variant.is_some_and(super::passive::domestic) {
+            other_body = other_body.swept(0.);
+        }
+        body.overlaps(at, other_body, there)
+    })
+}
+
+// The guest list is held while choosing a new position. Never wait for
+// the staff list or make game calls inside this lookup. Let a resident
+// finish walking before selecting a new spot on the same floor.
+pub(in crate::shoprooms) fn guest_clear(home: u32, at: [f32; 4]) -> bool {
+    !super::protected_by(&super::STAFF, |staff| {
+        super::life::walking(staff)
+            || hits_resident(staff, home, None, GUEST, at, |id| Body::for_pet(id, None))
+    })
+}
+
+pub(super) fn post_clear(post: &Post) -> bool {
+    !rooms::social::home_reserved(post.home, |there| PERSON.overlaps(post.at, GUEST, there))
+}
+
+/// Both new arrivals and short walks need to avoid non-contact props
+/// and other residents, even when the game reports no collision.
+/// # Safety
+/// Called with the current room's handles on the maker thread.
+unsafe fn room_clear(
+    image: usize,
+    me: Handle,
+    s: &Rooms,
+    staff: &[Staff],
+    post: &Post,
+    now: u64,
+    body: Body,
+    at: [f32; 4],
+    mover: Option<Handle>,
+) -> bool {
+    unsafe {
+        let shape = |id| Body::for_pet(id, rooms::dims(image, mm3(shoppets::model(id))));
+        let [x, y, z] = unplace(&call(image + rooms::GET_ENTITY_COORDS, &[me[0], me[1], 1]));
+        if body.overlaps(at, PERSON, [x, y, z - 1.0, 0.0])
+            || rooms::social::home_reserved(post.home, |there| body.overlaps(at, GUEST, there))
+            || hits_resident(staff, post.home, mover, body, at, shape)
+        {
+            return false;
+        }
+        // Use final snapped coordinates and oriented model bounds for
+        // furnishings, including upgrades with disabled collision.
+        for prop in &s.props {
+            if (prop.room != s.room && prop.extra != Some(post.home))
+                || rooms::gone(prop, s.room, now)
+            {
+                continue;
+            }
+            if !matches!(prop.state, PropState::Made) {
+                if matches!(
+                    prop.state,
+                    PropState::Asked | PropState::Making | PropState::Late
+                ) && (at[0] - prop.at[0]).hypot(at[1] - prop.at[1])
+                    < 3.0 + body.half_length + body.forward.abs()
+                {
+                    return false;
+                }
+                continue;
+            }
+            // During walks, skip remote furnishings before requesting live
+            // handles and bounds. The sweep also probes map collision below.
+            if mover.is_some() && (at[0] - prop.at[0]).hypot(at[1] - prop.at[1]) > body.half_length + 7.0 {
+                continue;
+            }
+            let [a, b] = prop.entity;
+            if call(image + super::DOES_EXIST, &[a, b])[0] & 255 == 0 {
+                continue;
+            }
+            let pos = unplace(&call(image + rooms::GET_ENTITY_COORDS, &[a, b, 1]));
+            if let Some(bounds) = rooms::dims(image, prop.model) {
+                if body.hits_prop(at, pos, prop.heading, bounds) {
+                    return false;
+                }
+            } else if (at[0] - pos[0]).hypot(at[1] - pos[1]) < body.half_length + 0.4
+                && (pos[2] - at[2]).abs() < body.height
+            {
+                return false;
+            }
+        }
+        true
+    }
+}
+
+impl Body {
+    /// Reserve the whole travelled segment and enough room to turn at both ends.
+    fn swept(self, length: f32) -> Self {
+        let radius = self.half_length + self.forward.abs();
+        Self { radius, half_length: radius + length / 2., forward: 0., height: self.height }
+    }
+}
+
+/// # Safety
+/// Only for a live, verified resident. Reject a blocked or unmeasurable
+/// leg instead of trying to pathfind around it through an adjacent room.
+pub(super) unsafe fn clear_leg(
+    image: usize,
+    me: Handle,
+    s: &Rooms,
+    staff: &[Staff],
+    st: &Staff,
+    now: u64,
+    from: Point,
+    to: Point,
+) -> bool {
+    if !available(image) || !from.into_iter().chain(to).all(f32::is_finite) {
+        return false;
+    }
+    let p = &POSTS[st.post];
+    let (dx, dy) = (to[0] - from[0], to[1] - from[1]);
+    let length = dx.hypot(dy);
+    if !(0.8..=2.6).contains(&length) || !same_floor(to[2], from[2]) {
+        return false;
+    }
+    let [x, y, z] = from;
+    let mid = [x + dx / 2., y + dy / 2., z, (-dx).atan2(dy).to_degrees()];
+    unsafe {
+        let here = call(image + rooms::GET_INTERIOR_FROM_ENTITY, &me)[0] as u32;
+        if here == 0
+            || call(image + rooms::GET_INTERIOR_FROM_ENTITY, &st.entity)[0] as u32 != here
+            || call(image + rooms::IS_INTERIOR_READY, &[u64::from(here)])[0] & 255 == 0
+        {
+            return false;
+        }
+        let shape = match st.variant {
+            Some(id) => Body::for_pet(id, rooms::dims(image, mm3(shoppets::model(id)))),
+            None => Body { radius: 0.42, half_length: 0.42, forward: 0., height: 1.9 },
+        };
+        let path = shape.swept(length);
+        if let Some(way) = crate::shopentry::WAYS.iter().find(|w| w.key == p.home) {
+            let [u, v, h, _] = way.inside();
+            if (z - h).abs() < 2.0 && path.centres(mid).any(|a| (u - a[0]).hypot(v - a[1]) < path.radius + 0.8) {
+                return false;
+            }
+        }
+        let ground = |u, v| {
+            rooms::air::probe_against(image, [u,v,z + 0.4], [u,v,z - 0.35], st.entity, 1, 7)
+                .is_ok_and(|hit| hit.is_some_and(|pt| same_floor(z, pt[2])))
+        };
+        for t in [0.33, 0.66, 1.] {
+            let (u, v) = (x + dx * t, y + dy * t);
+            if call(image + rooms::GET_INTERIOR_AT_COORDS, &place([u,v,z + 0.45]))[0] as u32 != here
+                || !ground(u, v) {
+                return false;
+            }
+        }
+        // The game probes include built-in furniture and other nearby
+        // actors, ignoring only the resident about to walk.
+        for side in [-path.radius, 0., path.radius] {
+            let (u, v) = (x - dy * side / length, y + dx * side / length);
+            if !ground(u + dx, v + dy) { return false; }
+            for h in [z + 0.16, z + 0.72 * path.height] {
+                if rooms::air::probe(image, [u,v,h], [u+dx,v+dy,h], st.entity).is_err() { return false; }
+            }
+        }
+        room_clear(image, me, s, staff, p, now, path, mid, Some(st.entity))
+    }
+}
+
 /// # Safety
 /// Only on the maker thread before asking for a new pet.
 pub(super) unsafe fn check(
@@ -234,64 +424,8 @@ pub(super) unsafe fn check(
         if !perch {
             at[2] = foot(at[0], at[1])? + 0.03;
         }
-        let person = Body {
-            radius: 0.35,
-            half_length: 0.35,
-            forward: 0.0,
-            height: 1.9,
-        };
-        let [x, y, z] = unplace(&call(image + rooms::GET_ENTITY_COORDS, &[me[0], me[1], 1]));
-        if body.overlaps(at, person, [x, y, z - 1.0, 0.0]) {
+        if !room_clear(image, me, s, staff, post, now, body, at, None) {
             return None;
-        }
-        // Reserve both pending tasks and frozen pets. Disabled collision
-        // makes the latter invisible to the game's scene queries.
-        for other in staff {
-            let p = &POSTS[other.post];
-            if p.home != post.home || (other.entity == [0; 2] && other.task.is_none()) {
-                continue;
-            }
-            let mut there = p.at;
-            if let Some(pos) = other.at.filter(|_| other.variant.is_some()) {
-                there[..3].copy_from_slice(&pos);
-            }
-            if body.overlaps(at, other.variant.map_or(person, shape), there) {
-                return None;
-            }
-        }
-        // Use final snapped coordinates and oriented model bounds for
-        // furnishings, including upgrades with disabled collision.
-        for prop in &s.props {
-            if (prop.room != s.room && prop.extra != Some(post.home))
-                || rooms::gone(prop, s.room, now)
-            {
-                continue;
-            }
-            if !matches!(prop.state, PropState::Made) {
-                if matches!(
-                    prop.state,
-                    PropState::Asked | PropState::Making | PropState::Late
-                ) && (at[0] - prop.at[0]).hypot(at[1] - prop.at[1])
-                    < 3.0 + body.half_length + body.forward.abs()
-                {
-                    return None;
-                }
-                continue;
-            }
-            let [a, b] = prop.entity;
-            if call(image + super::DOES_EXIST, &[a, b])[0] & 255 == 0 {
-                continue;
-            }
-            let pos = unplace(&call(image + rooms::GET_ENTITY_COORDS, &[a, b, 1]));
-            if let Some(bounds) = rooms::dims(image, prop.model) {
-                if body.hits_prop(at, pos, prop.heading, bounds) {
-                    return None;
-                }
-            } else if (at[0] - pos[0]).hypot(at[1] - pos[1]) < body.radius + 0.4
-                && (pos[2] - at[2]).abs() < body.height
-            {
-                return None;
-            }
         }
         // Cross-sections catch walls and built-in furniture. A missing or
         // incomplete shape result must not count as an empty volume.
@@ -321,6 +455,41 @@ pub(super) unsafe fn check(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn visitors_avoid_resting_and_pending_pets_at_their_actual_spots() {
+        let home = crate::shopentry::VICE_SEVEN_CONDO;
+        let post = POSTS.iter().position(|p| p.home == home && p.pet_slot() == Some(2)).unwrap();
+        let mut dog = Staff {
+            post,
+            variant: Some(2),
+            at: Some([3., 4., 1.]),
+            task: Some((1, [0; 4], 0)),
+            ..Staff::default()
+        };
+        let blocked = |st: &Staff, key, at| {
+            hits_resident(std::slice::from_ref(st), key, None, GUEST, at, |id| Body::for_pet(id, None))
+        };
+        let close = [4., 4., 1., 0.];
+        assert!(blocked(&dog, home, close));
+        dog.task = None;
+        dog.entity = [1, 2];
+        assert!(blocked(&dog, home, close));
+        assert!(!blocked(&dog, home, [5., 4., 1., 0.]));
+        assert!(!blocked(&dog, home, [3., 4., 4., 0.]));
+        assert!(!blocked(&dog, crate::shopentry::BELVILLE, close));
+        dog.entity = [0; 2];
+        assert!(!blocked(&dog, home, close));
+    }
+
+    #[test]
+    fn a_pending_guest_blocks_the_middle_of_a_walk_but_leaves_other_paths_clear() {
+        let path = Body::for_pet(1, None).swept(1.8);
+        let mid = [0., 0., 1., 0.];
+        assert!(path.overlaps(mid, GUEST, [0.5, 0., 1., 0.]));
+        assert!(!path.overlaps(mid, GUEST, [1.3, 0., 1., 0.]));
+        assert!(!path.overlaps(mid, GUEST, [0., 0., 4., 0.]));
+    }
 
     #[test]
     fn chair_rotation_and_rug_height_matter() {

@@ -7,7 +7,16 @@
 //! other threads suspended and none of them inside the bytes changed.
 //! Displaced instructions are copied as they are: a function whose first
 //! instructions branch or address relative to RIP is refused, as is one
-//! with a branch back into the displaced bytes.
+//! with a branch back into the displaced bytes. The one exception is a
+//! function another module has already detoured: its `jmp rel32` out of the
+//! title is chained to, not moved (larp-more-better hooks PLAYER_PED_ID
+//! before it loads any mod).
+//!
+//! The DLL as a VISE plugin places no detour by itself: every one goes
+//! through VISE (`set_hook_host`; apps\phonemod\src\viseplugin.rs), so that
+//! VISE knows each function the mod hooks. The code of this file then writes
+//! only the one call site VISE's hooks cannot take (`call_stub`) and the byte
+//! patches of test switches.
 //!
 //! On Linux the mod's host places them (linux.rs), before the title starts.
 
@@ -32,7 +41,10 @@ use windows_sys::Win32::System::Diagnostics::Debug::{CONTEXT, CONTEXT_CONTROL_AM
 #[cfg(windows)]
 use windows_sys::Win32::System::Diagnostics::ToolHelp::{CreateToolhelp32Snapshot, TH32CS_SNAPTHREAD, THREADENTRY32, Thread32First, Thread32Next};
 #[cfg(windows)]
-use windows_sys::Win32::System::Memory::{MEM_COMMIT, MEM_RESERVE, PAGE_EXECUTE_READWRITE, VirtualAlloc, VirtualProtect};
+use windows_sys::Win32::System::Memory::{
+    MEM_COMMIT, MEM_RESERVE, MEMORY_BASIC_INFORMATION, PAGE_EXECUTE, PAGE_EXECUTE_READ, PAGE_EXECUTE_READWRITE,
+    PAGE_EXECUTE_WRITECOPY, PAGE_GUARD, VirtualAlloc, VirtualProtect, VirtualQuery,
+};
 #[cfg(windows)]
 use windows_sys::Win32::System::Threading::{
     GetCurrentProcess, GetCurrentProcessId, GetCurrentThreadId, OpenThread, ResumeThread, SuspendThread, THREAD_GET_CONTEXT,
@@ -52,6 +64,22 @@ pub enum DetourError {
     Busy(usize),
     /// The mod's host did not place it (Linux).
     Refused(usize),
+    /// VISE did not place it: why, in VISE's words for its status.
+    Vise(usize, &'static str),
+}
+
+/// Places a detour in place of this file's own code: the function's
+/// address, the hook, and where the way to call the original is written.
+pub type HookHost = unsafe fn(target: usize, hook: usize, original: &AtomicUsize) -> Result<(), DetourError>;
+
+#[cfg(windows)]
+static HOOK_HOST: std::sync::OnceLock<HookHost> = std::sync::OnceLock::new();
+
+/// From now on every [`detour_found`] goes through `host` and none is
+/// written by this file. False when a host was set before.
+#[cfg(windows)]
+pub fn set_hook_host(host: HookHost) -> bool {
+    HOOK_HOST.set(host).is_ok()
 }
 
 impl std::fmt::Display for DetourError {
@@ -63,6 +91,7 @@ impl std::fmt::Display for DetourError {
             DetourError::Protect(a) => write!(f, "the code at {a:#x} cannot be made writable"),
             DetourError::Busy(a) => write!(f, "a thread stayed inside the code at {a:#x}"),
             DetourError::Refused(a) => write!(f, "the host did not place a detour at {a:#x}"),
+            DetourError::Vise(a, why) => write!(f, "VISE did not hook the function at {a:#x}: {why}"),
         }
     }
 }
@@ -173,18 +202,99 @@ unsafe fn displaced_len(target: usize, end: usize) -> Result<usize, DetourError>
     Ok(len)
 }
 
+/// What Windows says about the page at `at`.
+#[cfg(windows)]
+fn region(at: usize) -> Option<MEMORY_BASIC_INFORMATION> {
+    // SAFETY: plain data, filled below.
+    let mut info: MEMORY_BASIC_INFORMATION = unsafe { std::mem::zeroed() };
+    // SAFETY: a query of our own address space; any address may be asked about.
+    let got = unsafe { VirtualQuery(at as *const _, &mut info, std::mem::size_of::<MEMORY_BASIC_INFORMATION>()) };
+    (got != 0 && info.State == MEM_COMMIT).then_some(info)
+}
+
+/// Another module's detour at `target`: the bytes of its `jmp rel32` and
+/// where that leads. None when the jump stays inside the title's image, ends
+/// in memory that cannot run, or is one of ours (chaining to our own hook
+/// would make it call itself).
+///
+/// # Safety
+/// As [`detour_found`].
+#[cfg(windows)]
+unsafe fn foreign_jump(target: usize) -> Option<([u8; 5], usize)> {
+    // SAFETY: by contract readable.
+    let jump = unsafe { (target as *const [u8; 5]).read_unaligned() };
+    if jump[0] != 0xe9 {
+        return None;
+    }
+    let rel = i32::from_le_bytes([jump[1], jump[2], jump[3], jump[4]]);
+    let to = (target + 5).wrapping_add_signed(rel as isize);
+    let (title, there) = (region(target)?, region(to)?);
+    let runs = there.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY) != 0
+        && there.Protect & PAGE_GUARD == 0;
+    // One image is one allocation, however its sections are protected.
+    if !runs || there.AllocationBase == title.AllocationBase {
+        return None;
+    }
+    let ours = PAGES.lock().unwrap_or_else(|e| e.into_inner()).pages.iter().any(|&(page, _)| (page..page + PAGE).contains(&to));
+    (!ours).then_some((jump, to))
+}
+
+/// The `jmp rel32` at `target` that reaches `stub`.
+#[cfg(windows)]
+fn jump_to(target: usize, stub: usize) -> [u8; 5] {
+    let rel = (stub as i64 - (target as i64 + 5)) as i32;
+    let mut jump = [0xe9u8; 5];
+    jump[1..5].copy_from_slice(&rel.to_le_bytes());
+    jump
+}
+
+/// Puts `hook` ahead of the other module's detour `jump` at `target`, which
+/// leads to `next`: ours runs first, `original` calls theirs, theirs calls
+/// the title's function. Only the five bytes of the jump are written, and
+/// only while they are still the ones read.
+///
+/// # Safety
+/// As [`detour_found`]; `next` stands in for the function at `target`.
+#[cfg(windows)]
+unsafe fn chain(target: usize, jump: [u8; 5], next: usize, hook: usize, original: &AtomicUsize) -> Result<(), DetourError> {
+    let stub = stub_near(target)?;
+    let mut code = [0xccu8; STUB];
+    code[..6].copy_from_slice(&[0xff, 0x25, 0, 0, 0, 0]);
+    code[6..14].copy_from_slice(&(hook as u64).to_le_bytes());
+    // SAFETY: the stub is ours, fresh, writable and executable.
+    unsafe { std::ptr::copy_nonoverlapping(code.as_ptr(), stub as *mut u8, STUB) };
+    original.store(next, Ordering::Release);
+    // SAFETY: by contract `target` is title code; written with the other threads stopped.
+    unsafe { write_stopped(target, &jump_to(target, stub), Some(&jump)) }?;
+    let title = region(target).map_or(0, |r| r.AllocationBase as usize);
+    tracing::info!("detour: chained at title+{:#x}: another module's hook at {next:#x} runs after ours", target - title);
+    Ok(())
+}
+
 /// Detours the function at `target` to `hook`; `original` gets a callable
 /// copy of the function's start (the trampoline). `end` bounds the
 /// instructions displaced (larp's meaning); a branch back into them from
-/// the next 1 KB is looked for as well.
+/// the next 1 KB is looked for as well. Where another module's detour is
+/// already in place, `original` gets that module's hook instead.
+///
+/// With a hook host set (the DLL as a VISE plugin) the host places it, or
+/// it is not placed: there is no way back to this file's own detour.
 ///
 /// # Safety
 /// `target` is the start of a function of the mapped title, readable for
 /// 1 KB; `hook` has its signature.
 #[cfg(windows)]
 pub unsafe fn detour_found(target: usize, end: usize, hook: usize, original: &AtomicUsize) -> Result<(), DetourError> {
+    if let Some(host) = HOOK_HOST.get() {
+        // SAFETY: by contract; the host hooks whole functions by their start.
+        return unsafe { host(target, hook, original) };
+    }
     // SAFETY: by contract.
-    let len = unsafe { displaced_len(target, end) }?;
+    let len = match unsafe { displaced_len(target, end) } {
+        Ok(len) => len,
+        // SAFETY: by contract; `next` is what the title's callers reach now.
+        Err(e) => return unsafe { foreign_jump(target).map_or(Err(e), |(jump, next)| chain(target, jump, next, hook, original)) },
+    };
     let stub = stub_near(target)?;
     // The stub: [jmp [rip+0]; hook] then the trampoline [displaced bytes; jmp [rip+0]; target+len].
     let mut code = [0xccu8; STUB];
@@ -200,12 +310,8 @@ pub unsafe fn detour_found(target: usize, end: usize, hook: usize, original: &At
     // SAFETY: the stub is ours, fresh, writable and executable.
     unsafe { std::ptr::copy_nonoverlapping(code.as_ptr(), stub as *mut u8, STUB) };
     original.store(stub + tramp, Ordering::Release);
-    let rel = (stub as i64 - (target as i64 + 5)) as i32;
-    let mut jump = [0x90u8; 5];
-    jump[0] = 0xe9;
-    jump[1..5].copy_from_slice(&rel.to_le_bytes());
     // SAFETY: by contract `target` is title code; written with the other threads stopped.
-    unsafe { write_stopped(target, &jump, None) }
+    unsafe { write_stopped(target, &jump_to(target, stub), None) }
 }
 
 /// As on Windows; the host writes the jump and keeps the trampoline.

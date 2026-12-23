@@ -6,10 +6,10 @@
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::time::Instant;
 
-use crate::modaddr::Addr;
+use crate::modaddr::{Addr, vise};
 
-const GET_ENTITY_COORDS: Addr = Addr(0x3c0_9d00);
-const VI_GET_CLOCK_EPOCH_SECONDS: Addr = Addr(0x3cd_3220);
+const GET_ENTITY_COORDS: Addr = vise::ENTITY::GET_ENTITY_COORDS;
+const VI_GET_CLOCK_EPOCH_SECONDS: Addr = vise::CLOCK::_GET_SECONDS_SINCE_BASE_YEAR;
 
 static NEXT_MS: AtomicU64 = AtomicU64::new(0);
 static STEADY: AtomicU32 = AtomicU32::new(0);

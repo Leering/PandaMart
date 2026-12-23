@@ -18,14 +18,14 @@
 //! what was removed is what the count fell by. The items are free to add:
 //! shopmoney lends them our free cost record (their own only cost is cash).
 
-use crate::modaddr::Addr;
+use crate::modaddr::{Addr, vise};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::Instant;
 
 use crate::shop::{Item, call};
 
-const COUNT_WITH_ITEMID: Addr = Addr(0x3e8_a820);
+const COUNT_WITH_ITEMID: Addr = vise::INVENTORY::_INVENTORY_GET_ITEM_QUANTITY_WITH_ITEMID;
 /// "sold" [hash; research 2026-12-11]: a kind the remove request takes.
 const SOLD: u32 = 0x644a_fcbe;
 
@@ -202,7 +202,7 @@ pub(crate) unsafe fn stash_bags(image: usize, inventory: u32) -> Vec<(Item, Vec<
     unsafe {
         let mut key = [0u32; 16];
         let mut res = [0u32; 64];
-        let ok = call(image + Addr(0x3e8_a200), &[u64::from(inventory), key.as_mut_ptr() as u64, 0x48c5_8e62, 0xa121_2100, res.as_mut_ptr() as u64]);
+        let ok = call(image + vise::INVENTORY::INVENTORY_GET_GUID_FROM_ITEMID, &[u64::from(inventory), key.as_mut_ptr() as u64, 0x48c5_8e62, 0xa121_2100, res.as_mut_ptr() as u64]);
         if ok[0] & 0xff == 0 || res[0] != 0x8000_0000 {
             return Vec::new();
         }
@@ -276,7 +276,7 @@ unsafe fn stacks_of(image: usize, inventory: u32, item: u32) -> Vec<Item> {
     unsafe {
         let mut key = [0u32; 16];
         let mut res = [0u32; 64];
-        let ok = call(image + Addr(0x3e8_a200), &[u64::from(inventory), key.as_mut_ptr() as u64, 0x48c5_8e62, 0xa121_2100, res.as_mut_ptr() as u64]);
+        let ok = call(image + vise::INVENTORY::INVENTORY_GET_GUID_FROM_ITEMID, &[u64::from(inventory), key.as_mut_ptr() as u64, 0x48c5_8e62, 0xa121_2100, res.as_mut_ptr() as u64]);
         if ok[0] & 0xff != 0 && res[0] == 0x8000_0000 {
             crate::shop::items_with(image, inventory, [res[0], res[1], res[2], res[3]], 5, item, &mut found);
         }

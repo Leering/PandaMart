@@ -1,8 +1,8 @@
 //! Which page the title's phone shows (phone-mod\PHONEAPP.md, run 224):
 //! the phone's scripts open a screen with native 0x44ccee0
-//! (id 0xA6F162820AC173A1: a 32-bit screen hash, then a struct whose first
+//! (id DATABINDING::_REGISTER_OBJECT: a 32-bit screen hash, then a struct whose first
 //! word is the screen's view type) and close it with 0x44ce460 (id
-//! 0x74EC2C525D399F5C: the view, the same type in its first word) when B
+//! DATABINDING::_DATABINDING_UNREGISTER_OBJECT: the view, the same type in its first word) when B
 //! goes back to the home screen. Measured hashes: My Vehicles 0x824b06cf,
 //! WhatUp 0xface6fbe, Camera 0xafa5c049; taking the phone out opens the
 //! phone's shell 0xdbc891b6 and its HOME SCREEN 0x5af9e133, putting it away
@@ -12,7 +12,7 @@
 //! after it is open. Both natives are only watched: the handlers run as
 //! they were.
 
-use crate::modaddr::Addr;
+use crate::modaddr::{Addr, vise};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
@@ -21,11 +21,11 @@ use larp_hle::settings::shop::{self as menu, Screen};
 #[path = "visephone.rs"]
 mod visephone;
 
-const OPEN_SCREEN: Addr = Addr(0x44c_cee0);
-const CLOSE_VIEW: Addr = Addr(0x44c_e460);
+const OPEN_SCREEN: Addr = vise::DATABINDING::_REGISTER_OBJECT;
+const CLOSE_VIEW: Addr = vise::DATABINDING::_DATABINDING_UNREGISTER_OBJECT;
 /// PLAYER::VI_GET_PLAYER_CHARACTER_HASH and its answer for Lucia
 /// (shopfitness.rs).
-const PLAYER_CHARACTER: Addr = Addr(0x450_0a90);
+const PLAYER_CHARACTER: Addr = vise::PLAYER::_GET_PLAYER_CHARACTER_HASH;
 const LUCIA: u32 = 0xd058_819f;
 /// The phone's home screen (runs 224-225).
 pub(crate) const HOME: u32 = 0x5af9_e133;

@@ -13,7 +13,7 @@ const ZONES: [([f32; 3], f32); 3] = [
 // Scenery from the type-4 pool only. Include the shoreline models that
 // stream in when walking to the far tips. Keep the local static clusters
 // even when the name table has no display name for the model.
-const MODELS: &[u64] = &[
+pub(super) const MODELS: &[u64] = &[
     0x254de5ef0cd2f8bb, // veg_bush_mangrove_lrg_01
     0x016044b3cf7196d5, // veg_bush_mangrove_lrg_02
     0x9dd9566ce51ef5e1, // veg_bush_mangrove_med_dead_01
@@ -86,6 +86,7 @@ fn pieces(index: usize, interior: bool) -> Vec<super::Extra> {
                 heading,
                 nosnap: true,
                 tilt: 0.0,
+                ..super::Extra::PLAIN
             }
         })
         .collect()

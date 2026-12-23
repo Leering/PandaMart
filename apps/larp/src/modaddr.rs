@@ -1,8 +1,11 @@
 //! The mod's addresses in the running title, from the resolver (crates\modsig,
 //! phone-mod\PATCH.md section 2).
 //!
-//! The mod's source keeps its image offsets as constants of type [`Addr`]:
-//! the RVA each had in build 1794606036, used only as a key. `image + X`
+//! The mod's source names its image offsets by constants of type [`Addr`]:
+//! `vise::PLAYER::PLAYER_PED_ID` for a script native, by the name VISE gives
+//! it, and `internal::ROOM_CHECK` for what VISE has no name for (modnames.rs).
+//! Inside, each holds the RVA the entry had in build 1794606036, used only
+//! as a key; the numbers stand in the table of crates\modsig alone. `image + X`
 //! goes through `impl Add<Addr> for usize`, which gives the resolved address
 //! of that entry in the image actually loaded. Resolution is on with
 //! `LARP_SHOP_RESOLVE=1` (in the mods-folder DLL always); off, every key is
@@ -13,9 +16,50 @@ use std::path::Path;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-/// An image offset of the title, named by its RVA in build 1794606036.
+#[path = "modnames.rs"]
+mod names;
+pub use names::{internal, vise};
+
+/// An image offset of the title: an entry of the table, held by the RVA it
+/// had in build 1794606036.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub struct Addr(pub usize);
+pub struct Addr(usize);
+
+impl Addr {
+    /// The table's entry called `name`. Only for the constants of
+    /// modnames.rs: there a name that is not in the table fails the compile.
+    pub const fn named(name: &str) -> Addr {
+        Addr(modsig::table::key(name) as usize)
+    }
+
+    /// The entry's RVA in build 1794606036: to print it, or to see that the
+    /// image loaded is that build. Never an address in another build.
+    pub const fn key(self) -> usize {
+        self.0
+    }
+
+    /// An entry by its key, for a list of keys typed into a test switch.
+    pub fn from_key(key: usize) -> Addr {
+        Addr(key)
+    }
+
+    /// The script id of this native. In a constant, an entry that is not a
+    /// native fails the compile.
+    pub const fn id(self) -> u64 {
+        let mut i = 0;
+        while i < modsig::table::ENTRIES.len() {
+            let e = &modsig::table::ENTRIES[i];
+            if e.legacy as usize == self.0 {
+                return match e.how {
+                    modsig::resolve::How::Native(id) => id,
+                    _ => panic!("this entry is not a script native"),
+                };
+            }
+            i += 1;
+        }
+        panic!("no entry with this key in the table")
+    }
+}
 
 impl std::ops::Add<Addr> for usize {
     type Output = usize;
@@ -55,11 +99,30 @@ static TABLE: OnceLock<Option<Table>> = OnceLock::new();
 static MISSES: AtomicU64 = AtomicU64::new(0);
 /// Keys used as RVAs: resolution off, or a use before `init`.
 static LEGACY_USES: AtomicU64 = AtomicU64::new(0);
+/// The mod refused to start: every name gives 0 from now on, never its key.
+static OFF: AtomicBool = AtomicBool::new(false);
+
+/// Puts the mod's addresses off for the rest of the process.
+pub fn refuse_all() {
+    OFF.store(true, Ordering::Release);
+}
+
+/// Whether the mod refused to start: what it installed must pass through.
+pub fn is_off() -> bool {
+    OFF.load(Ordering::Acquire)
+}
 
 /// The address of `a` in the image at `image`; 0 when the resolver did not
 /// find it (callers refuse a 0: `shop::call` returns zeros).
 pub fn at(image: usize, a: Addr) -> usize {
-    match TABLE.get() {
+    at_in(OFF.load(Ordering::Acquire), TABLE.get(), image, a)
+}
+
+fn at_in(off: bool, table: Option<&Option<Table>>, image: usize, a: Addr) -> usize {
+    if off {
+        return 0;
+    }
+    match table {
         Some(Some(t)) => match t.map.get(&a.0) {
             Some(&(i, rva)) => {
                 if !t.used[i].load(Ordering::Relaxed) {
@@ -83,14 +146,37 @@ pub fn at(image: usize, a: Addr) -> usize {
 
 /// Whether the resolver gives the addresses (and it found every core entry).
 pub fn resolving() -> bool {
-    matches!(TABLE.get(), Some(Some(_)))
+    !OFF.load(Ordering::Acquire) && matches!(TABLE.get(), Some(Some(_)))
 }
 
 /// Resolves the mod's list once for the image mapped at `image`, from the
 /// title's file at `file` when given (the bytes before any patch), else
 /// from the mapped image. `on`: resolution wanted. An error means a core
-/// entry is missing: the mod must not start.
+/// entry is missing: the mod must not start. After an error every name gives
+/// 0 ([`refuse_all`]).
 pub fn init(image: usize, file: Option<&Path>, on: bool) -> Result<(), String> {
+    let result = init_once(image, file, on, None);
+    if result.is_err() {
+        refuse_all();
+    }
+    result
+}
+
+/// As [`init`] with resolution on, the script natives taken from VISE's
+/// list: each by VISE's name, each checked to name its own id in the title.
+/// The title is not scanned for native handlers. A list that does not belong
+/// to this title is an error; a name the list lacks puts only its group off.
+/// (For the DLL as a VISE plugin; the loader app keeps its own scan.)
+#[allow(dead_code)]
+pub fn init_from_list(image: usize, file: Option<&Path>, list: &modsig::vise::List) -> Result<(), String> {
+    let result = init_once(image, file, true, Some(list));
+    if result.is_err() {
+        refuse_all();
+    }
+    result
+}
+
+fn init_once(image: usize, file: Option<&Path>, on: bool, list: Option<&modsig::vise::List>) -> Result<(), String> {
     if TABLE.get().is_some() {
         return if resolving() || !on { Ok(()) } else { Err("resolution failed earlier".into()) };
     }
@@ -104,12 +190,28 @@ pub fn init(image: usize, file: Option<&Path>, on: bool) -> Result<(), String> {
     let mapped = unsafe { modsig::Image::from_mapped(image as *const u8) }.map_err(|e| format!("mapped image: {e}"))?;
     let bytes = file.and_then(|f| std::fs::read(f).ok());
     let from_file = bytes.as_deref().and_then(|b| modsig::Image::from_file(b).ok()).filter(|i| i.timestamp == mapped.timestamp && i.size_of_image == mapped.size_of_image);
-    let (report, source) = match &from_file {
-        Some(i) => (modsig::resolve_all(i), "the title's file"),
-        None => (modsig::resolve_all(&mapped), "the mapped image"),
+    let (of, source) = match &from_file {
+        Some(i) => (i, "the title's file"),
+        None => (&mapped, "the mapped image"),
+    };
+    let (report, natives_from) = match list {
+        None => (modsig::resolve_all(of), "found by their ids"),
+        Some(list) => {
+            let (natives, missing) = modsig::vise::handlers(of, list, modsig::table::ENTRIES).map_err(|e| format!("VISE's list of natives does not fit this game: {e}"))?;
+            let natives_of_ours = modsig::table::ENTRIES.iter().filter(|e| matches!(e.how, modsig::resolve::How::Native(_))).count();
+            tracing::info!(
+                "vise list: {} of the mod's {natives_of_ours} natives are in VISE's list under the mod's id, and the handler of each names that id; {} names missing",
+                natives_of_ours - missing.len(),
+                missing.len()
+            );
+            for name in missing {
+                tracing::warn!("modaddr: VISE's list has no {name}");
+            }
+            (modsig::resolve_given(of, modsig::table::ENTRIES, &natives), "from VISE's list")
+        }
     };
     tracing::info!(
-        "modaddr: {} of {} entries found in {source} (time stamp {:#x}, {} native handlers) in {} ms",
+        "modaddr: {} of {} entries found in {source} (time stamp {:#x}, {} native handlers {natives_from}) in {} ms",
         report.found(),
         report.entries.len(),
         report.timestamp,
@@ -187,5 +289,30 @@ pub fn summary() -> String {
             format!("{used} distinct addresses used, every one from the resolver; {legacy} hard-coded offsets used as addresses; {misses} refused")
         }
         _ => format!("resolution off: {legacy} uses of build 1794606036's offsets"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A mod that refused to start gives no address at all: not from a
+    /// table that was built, not the key of build 1794606036.
+    #[test]
+    fn off_gives_nothing_for_any_name() {
+        let image = 0x7ff6_0000_0000;
+        let full = Some(Table {
+            map: modsig::table::ENTRIES.iter().enumerate().map(|(i, e)| (e.legacy as usize, (i, e.legacy as usize))).collect(),
+            used: modsig::table::ENTRIES.iter().map(|_| AtomicBool::new(false)).collect(),
+        });
+        assert_eq!(modsig::table::ENTRIES.len(), 545);
+        for e in modsig::table::ENTRIES {
+            let a = Addr::named(e.name);
+            for table in [None, Some(&None), Some(&full)] {
+                assert_eq!(at_in(true, table, image, a), 0, "{}", e.name);
+            }
+            // The same name while the mod is on, for comparison.
+            assert_eq!(at_in(false, Some(&full), image, a), image + e.legacy as usize, "{}", e.name);
+        }
     }
 }

@@ -1,4 +1,5 @@
 //! Private PandaMed drill. Never changes the live response or selects its targets.
+use crate::modaddr::vise;
 use super::super::{GET_ENTITY_MODEL, Maker, air, lottest};
 use super::*;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -9,9 +10,9 @@ const NONE: Ped = [0; 2];
 const APRON: [f32; 3] = [-2567.73, -118.84, 4.29];
 const MODEL: &str = "g_m_m_guardia_00";
 // Same streaming handlers as air::start_driver's caller in shopair.rs.
-const REQUEST: Addr = Addr(0x446_1060);
-const READY: Addr = Addr(0x446_95e0);
-const RELEASE: Addr = Addr(0x446_0770);
+const REQUEST: Addr = vise::STREAMING::REQUEST_MODEL;
+const READY: Addr = vise::STREAMING::HAS_MODEL_LOADED;
+const RELEASE: Addr = vise::STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED;
 static WATCH: AtomicBool = AtomicBool::new(false);
 
 #[derive(Default)]

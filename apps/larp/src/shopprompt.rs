@@ -38,9 +38,12 @@ pub(crate) enum Source {
     Chauffeur = 10,
     IslandSafe = 11,
     ArmsDealer = 12,
+    Architect = 13,
+    /// Preview and purchase of a home on a building plot (shophouse.rs).
+    Plot = 14,
 }
 
-const SOURCES: [Source; 13] = [Source::Door, Source::Business, Source::Empire, Source::Home, Source::Stash, Source::Yacht, Source::Guards, Source::Bribes, Source::Lot, Source::Ride, Source::Chauffeur, Source::IslandSafe, Source::ArmsDealer];
+const SOURCES: [Source; 15] = [Source::Door, Source::Business, Source::Empire, Source::Home, Source::Stash, Source::Yacht, Source::Guards, Source::Bribes, Source::Lot, Source::Ride, Source::Chauffeur, Source::IslandSafe, Source::ArmsDealer, Source::Architect, Source::Plot];
 
 /// An offer older than this is no longer shown (each source offers every
 /// 100-150 ms while it runs).
@@ -63,12 +66,57 @@ struct State {
 
 static STATE: Mutex<State> = Mutex::new(State { offers: [const { None }; SOURCES.len()], shown: None, presses: [None; SOURCES.len()] });
 
+/// The line that shows, which keeps its amount while Y is down at it. The
+/// stash goes to its next amount every 2.5 s, and a load can grow.
+struct Keep {
+    down: bool,
+    last: Option<(Source, String)>,
+    kept: Option<(Source, String)>,
+}
+
+static KEEP: Mutex<Keep> = Mutex::new(Keep { down: false, last: None, kept: None });
+
+impl Keep {
+    /// What shows for `line`, the best offer now. A press belongs to the line
+    /// that showed before it.
+    fn show(&mut self, line: Option<(Source, String)>, down: bool) -> Option<(Source, String)> {
+        use crate::shophud::kept;
+        let was = std::mem::replace(&mut self.down, down);
+        if !down {
+            self.kept = None;
+        } else if !was {
+            self.kept = self.last.clone().filter(|(src, l)| kept(*src, l));
+        }
+        // It goes when the place has something else to say.
+        let same = |k: &(Source, String)| line.as_ref().is_some_and(|(src, l)| *src == k.0 && kept(*src, l));
+        self.kept = self.kept.take().filter(same);
+        self.last = self.kept.clone().or(line);
+        self.last.clone()
+    }
+}
+
+/// The line of the last hold that counted.
+static HELD: Mutex<Option<(Source, String)>> = Mutex::new(None);
+
+/// The line that the hold was at which `pressed(src)` has just told of. Its
+/// amount may no longer be the one that is offered.
+pub(crate) fn held_line(src: Source) -> Option<String> {
+    HELD.lock().unwrap_or_else(|e| e.into_inner()).take_if(|h| h.0 == src).map(|h| h.1)
+}
+
 /// A press the menu saw is given to the source whose line showed.
 fn take_press(s: &mut State) {
     if menu::door_pressed() {
+        KEEP.lock().unwrap_or_else(|e| e.into_inner()).kept = None;
+        let line = s.shown.and_then(|src| s.offers[src as usize].as_ref()).map(|o| o.line.clone());
+        let line = s.shown.zip(line).map(|(src, l)| (src, crate::shophud::counts(src, &l)));
         match s.shown {
+            Some(src) if matches!(line, Some((_, None))) => {
+                tracing::info!("prompt: Y held at the {src:?} line with no price on the screen; dropped");
+            }
             Some(src) => {
                 s.presses[src as usize] = Some(Instant::now());
+                *HELD.lock().unwrap_or_else(|e| e.into_inner()) = line.and_then(|(src, l)| Some((src, l?)));
                 tracing::info!("prompt: Y held at the {src:?} line");
             }
             None => tracing::info!("prompt: Y held with no line showing; dropped"),
@@ -80,7 +128,7 @@ fn take_press(s: &mut State) {
 // expose a cached deck action for one frame while the phone already
 // owns Y. Drop those actions and their presses at selection time.
 fn clear_phone_actions(s: &mut State) {
-    for src in [Source::Stash, Source::Yacht, Source::IslandSafe, Source::ArmsDealer] {
+    for src in [Source::Stash, Source::Yacht, Source::IslandSafe, Source::ArmsDealer, Source::Architect, Source::Plot] {
         let i = src as usize;
         s.presses[i] = None;
         if s.offers[i].as_ref().is_some_and(|o| o.line.starts_with("Hold Y")) {
@@ -125,9 +173,11 @@ fn resolve(s: &mut State) {
         );
     }
     s.shown = winner;
-    menu::set_door(winner.and_then(|w| s.offers[w as usize].as_ref()).map(|o| o.line.clone()));
+    let line = winner.and_then(|w| s.offers[w as usize].as_ref().map(|o| (w, o.line.clone())));
+    let line = KEEP.lock().unwrap_or_else(|e| e.into_inner()).show(line, menu::y_down());
+    menu::set_door(line.as_ref().map(|l| l.1.clone()));
     // The title's own prompt or objective line shows it (shophud.rs).
-    crate::shophud::want(winner.and_then(|w| s.offers[w as usize].as_ref().map(|o| (w, o.line.clone()))));
+    crate::shophud::want(line);
 }
 
 /// What `src` offers where the player stands now: how far its spot is
@@ -139,12 +189,55 @@ pub(crate) fn offer(src: Source, what: Option<(f32, String)>) {
     resolve(&mut s);
 }
 
+/// Used only from the private road test, after the walk. A press can
+/// only go to the exact door currently offered to the player.
+pub(crate) fn test_door(line: &str, press: bool) -> bool {
+    let mut s = STATE.lock().unwrap_or_else(|e| e.into_inner());
+    let i = Source::Door as usize;
+    let shown = s.shown == Some(Source::Door)
+        && s.offers[i].as_ref().is_some_and(|o| o.line == line && o.at.elapsed() < FRESH);
+    if shown && press {
+        s.presses[i] = Some(Instant::now());
+    }
+    shown
+}
+
 /// Whether Y was held at `src`'s line since its last call.
 pub(crate) fn pressed(src: Source) -> bool {
     let mut s = STATE.lock().unwrap_or_else(|e| e.into_inner());
     take_press(&mut s);
     let fresh = s.presses[src as usize].take().is_some_and(|t| t.elapsed() < PRESS_KEPT);
-    fresh && !(matches!(src, Source::Yacht | Source::Stash | Source::IslandSafe | Source::ArmsDealer) && phone_active())
+    fresh && !(matches!(src, Source::Yacht | Source::Stash | Source::IslandSafe | Source::ArmsDealer | Source::Architect | Source::Plot) && phone_active())
+}
+
+#[test]
+fn an_amount_stays_on_the_button_while_y_is_down() {
+    let line = |src, text: &str| Some((src, format!("Hold Y   {text}")));
+    for (src, first, next, over) in [
+        (Source::Stash, "Stash $10,000", "Stash $100,000", "Counting the cash."),
+        (Source::Empire, "Sell 3 pills for $900 (6.7 km from the dock)", "Sell 5 pills for $1,500 (6.7 km from the dock)", "Selling 3 pills for $900."),
+    ] {
+        let (first, next, over) = (line(src, first), line(src, next), Some((src, over.to_owned())));
+        let mut k = Keep { down: false, last: None, kept: None };
+        assert_eq!(k.show(first.clone(), false), first);
+        // Y went down between the two looks, so it was at the first line.
+        assert_eq!(k.show(next.clone(), true), first);
+        assert_eq!(k.show(next.clone(), true), first);
+        // Let go, and down again at the new one.
+        assert_eq!(k.show(next.clone(), false), next);
+        assert_eq!(k.show(first.clone(), true), next);
+        // The place says something else, or another place is nearer.
+        assert_eq!(k.show(over.clone(), true), over);
+        assert_eq!(k.show(first.clone(), true), first);
+        assert_eq!(k.show(next.clone(), true), next);
+        assert_eq!(k.show(next.clone(), false), next);
+        assert_eq!(k.show(line(Source::Door, "Leave"), true), line(Source::Door, "Leave"));
+    }
+    // A house has one price. A new one shows at once and needs a new hold.
+    let mut k = Keep { down: false, last: None, kept: None };
+    k.show(line(Source::Plot, "Buy home for $2,400,000"), false);
+    let new = line(Source::Plot, "Buy home for $2,500,000");
+    assert_eq!(k.show(new.clone(), true), new);
 }
 
 #[test]

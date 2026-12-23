@@ -11,7 +11,30 @@ const PAD: Stop = Stop::Outside(5);
 pub(super) enum Control {
     Waiting,
     Native,
+    Edge { retry: u64, confirmed: bool },
     Mapped,
+}
+
+impl Control {
+    // Only a blocked stride on an otherwise sound floor is recoverable.
+    // Low feet and lost structure keep the conservative fallback.
+    fn released(now: u64, clear: bool, supported: bool, standing: bool) -> Self {
+        if !clear && supported && standing {
+            Self::Edge { retry: now + 450, confirmed: false }
+        } else {
+            Self::Mapped
+        }
+    }
+
+    fn check_edge(&mut self, now: u64, contact: impl FnOnce() -> bool) -> bool {
+        let Self::Edge { retry, confirmed } = self else { return false };
+        if now < *retry { return false; }
+        let ok = contact();
+        let settled = ok && *confirmed && now - *retry <= 150;
+        *confirmed = ok;
+        *retry = now + 100;
+        settled
+    }
 }
 
 pub(in crate::shoprooms::cruise) fn active(w: &super::super::World) -> bool {
@@ -169,6 +192,18 @@ fn clear_stride(stop: Stop, from: [f32; 2], to: [f32; 2], door: bool) -> bool {
 fn needs_swap(anchor: [f32; 2], at: [f32; 2]) -> bool {
     (anchor[0] - at[0]).abs() > 8.5 || (anchor[1] - at[1]).abs() > 3.7
 }
+
+// Require room to take the next step without immediately hitting the
+// same edge. Never reacquire inside a moving lift or across a level change.
+fn clear_reentry(stop: Stop, from: [f32; 2], at: [f32; 2], door: bool) -> bool {
+    let [f, r] = walkway::sub(at, from);
+    f.hypot(r) <= 0.28 && !car::portal(stop, at) && next_stop(stop, at) == stop
+        && clear_stride(stop, from, at, door)
+        && [[0.24, 0.], [-0.24, 0.], [0., 0.24], [0., -0.24]].into_iter().all(|d| {
+            let to = walkway::add(at, d);
+            clear_stride(stop, at, to, door) && (floor(stop, at) - floor(stop, to)).abs() < 0.12
+        })
+}
 impl Surface {
     pub(in crate::shoprooms) fn leave(&mut self) {
         self.retiring = self.id != [0; 2];
@@ -201,9 +236,11 @@ impl Surface {
         }
         let scripted = trial();
         let first = !active(w) || self.id == [0; 2];
+        let returning = !scripted && w.walk.as_ref()
+            .is_some_and(|walk| matches!(walk.control, Control::Edge { .. }));
         if !scripted && (w.walk_failed || w.act.is_some() || w.take_helm
             || w.walk.as_ref().is_some_and(|walk| walk.control == Control::Mapped
-                || (first && (!walk.manual() || now.saturating_sub(walk.survey_start) > 1500))))
+                || (first && (!walk.manual() || (!returning && now.saturating_sub(walk.survey_start) > 1500)))))
         {
             return None;
         }
@@ -256,6 +293,30 @@ impl Surface {
                 let door = l.car_handle().is_some();
                 if !scripted {
                     if first {
+                        if returning {
+                            let watch = w.walk.as_mut()?;
+                            let origin = l.at.offset();
+                            let from = walkway::add(origin, watch.at);
+                            let target = walkway::sub(at, origin);
+                            // Probe the actual hull in the outgoing controller's
+                            // frame. Keep its support until contact is proven.
+                            if !watch.control.check_edge(now, || {
+                                if !matches!(watch.ride, car::Ride::Ready)
+                                    || !grounded(actor_z, expected - PLATE_TOP)
+                                    || !clear_reentry(l.at, from, at, door)
+                                    || image + super::super::super::LOS_PROBE == 0
+                                    || image + super::super::super::SHAPE_RESULT == 0
+                                    || unsafe { l.around_seats(image, watch.at, target) } != target {
+                                    return false;
+                                }
+                                let p = unsafe { unplace(&call(image + GET_COORDS, &[me[0], me[1], 1])) };
+                                let (status, hit, z, ent) = unsafe {
+                                    vertical_probe(image, me, p, p[2] + 0.25, p[2] - 2.)
+                                };
+                                status == 2 && hit && l.contact(w.plate, ent)
+                                    && (z - expected).abs() <= 0.10 && (0.85..=1.15).contains(&(p[2] - z))
+                            }) { return None; }
+                        }
                         if !grounded(actor_z, expected - PLATE_TOP)
                             || !unsafe { l.native_ready(image, w.plate) }
                         {
@@ -292,9 +353,7 @@ impl Surface {
                         let clear = clear_stride(l.at, from, at, door)
                             && unsafe { l.around_seats(image, watch.at, target) } == target;
                         if !supported || !clear || actor_z < self.z + PLATE_TOP + 0.58 {
-                            // Reuse the last safe target and the normal mapped
-                            // controller for the rest of this boarding.
-                            watch.control = Control::Mapped;
+                            watch.control = Control::released(now, clear, supported, grounded(actor_z, self.z));
                             watch.sample = ([watch.at[0], watch.at[1], 1.], now);
                             watch.input_frame = now;
                             watch.last = now;
@@ -310,7 +369,9 @@ impl Surface {
             }
         }
         if reset || first {
-            if !scripted {
+            if returning {
+                tracing::info!("native route: recovered t {now} at {at:.3?} deck {:?}", l.at);
+            } else if !scripted {
                 tracing::info!("native route: activated t {now}");
             }
             w.walk = Some(Watch {
@@ -455,6 +516,32 @@ mod tests {
         assert!(!clear_stride(Stop::Outside(1), [19.6, 10.5], [19.6, 11.2], false));
         assert!(!clear_stride(Stop::Top, [0., 0.], [f32::NAN, 0.], true));
         assert!(!clear_stride(Stop::Top, [0., 0.], [10., 0.], true));
+    }
+
+    #[test]
+    fn blocked_stride_resumes_only_after_two_recent_contacts() {
+        let mut mode = Control::released(100, false, true, true);
+        assert!(!mode.check_edge(549, || panic!("early probe")));
+        assert!(!mode.check_edge(550, || true));
+        assert!(!mode.check_edge(650, || false));
+        assert!(!mode.check_edge(750, || true));
+        assert!(!mode.check_edge(1050, || true)); // stale
+        assert!(mode.check_edge(1150, || true));
+        for mut fail in [Control::released(0, false, false, true),
+            Control::released(0, false, true, false), Control::released(0, true, false, false)] {
+            assert!(fail == Control::Mapped);
+            assert!(!fail.check_edge(1000, || panic!("unsafe recovery")));
+        }
+    }
+
+    #[test]
+    fn reentry_rejects_the_helm_edge_and_theatre_drop() {
+        let last = [-4.18, 3.22];
+        assert!(!clear_reentry(Stop::Top, last, [-4.223, 3.299], true));
+        assert!(!clear_reentry(Stop::Top, last, last, true));
+        assert!(!clear_reentry(Stop::Top, last, [-30., -4.5], true));
+        assert!(!clear_reentry(Stop::Outside(1), [19.6, 10.5], [19.6, 11.2], false));
+        assert!(clear_reentry(Stop::Top, [-1.5, -1.], [-1.5, -1.], true));
     }
 
     #[test]

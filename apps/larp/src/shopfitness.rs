@@ -18,19 +18,19 @@
 use std::sync::Mutex;
 
 use super::call;
-use crate::modaddr::Addr;
+use crate::modaddr::{Addr, vise};
 
 /// PLAYER::_GET_CHARACTER_STAT_VALUE (u32 character, i32 index) -> i32.
-const GET_CHAR_STAT: Addr = Addr(0x4bf_3c60);
+const GET_CHAR_STAT: Addr = vise::PLAYER::_GET_CHARACTER_STAT_VALUE;
 /// PLAYER::_SET_CHARACTER_STAT_VALUE (i32 character, i32 index, i32 value).
-pub(crate) const SET_CHAR_STAT: Addr = Addr(0x4bf_8730);
+pub(crate) const SET_CHAR_STAT: Addr = vise::PLAYER::_SET_CHARACTER_STAT_VALUE;
 /// STATS::STAT_ID_GET_INT (id*, out i32*) -> bool.
-const STAT_ID_GET_INT: Addr = Addr(0x446_3de0);
+const STAT_ID_GET_INT: Addr = vise::STATS::STAT_ID_GET_INT;
 /// STATS::STAT_ID_SET_INT (id*, i32) -> bool.
-pub(crate) const STAT_ID_SET_INT: Addr = Addr(0x446_40b0);
+pub(crate) const STAT_ID_SET_INT: Addr = vise::STATS::STAT_ID_SET_INT;
 /// PLAYER::VI_GET_PLAYER_CHARACTER_HASH (player index) -> the character's
 /// hash; the player's index is 0 (GET_PLAYER_INDEX writes a constant 0).
-const PLAYER_CHARACTER: Addr = Addr(0x450_0a90);
+const PLAYER_CHARACTER: Addr = vise::PLAYER::_GET_PLAYER_CHARACTER_HASH;
 
 /// A Work out's gain in stamina rank (0-100).
 /// (shopconfig's `workout_stamina_gain`.)
@@ -38,7 +38,7 @@ pub(crate) fn step() -> i32 {
     crate::shopconfig::int(crate::shopconfig::K::STAMINA_GAIN) as i32
 }
 /// PED::_GET_PED_MAX_STAMINA (ped) -> f32 (shophome.rs uses it too).
-const GET_MAX_STAMINA: Addr = Addr(0x4bc_d340);
+const GET_MAX_STAMINA: Addr = vise::PED::_GET_PED_MAX_STAMINA;
 /// The player character hashes VI_GET_PLAYER_CHARACTER_HASH answers
 /// (joaat "player_lucia", "player_jason"; run 748 read 0x072B3FF4), by the
 /// index of the same character in CHARS (joaat "lucia", "jason").

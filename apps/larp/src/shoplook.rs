@@ -6,31 +6,32 @@
 //! letilav0), and Kerosene (MIT, Copyright (c) 2026 ACDevkit and the
 //! Kerosene contributors). The callbacks below belong entirely to the game.
 
+use crate::modaddr::{internal, vise};
 use super::{Addr, JASON_BODY, LUCIA_BODY, call};
 use crate::shophud::read;
 
-const COLLECTIONS: Addr = Addr(0x78a_34d0);
-const REMOVE: Addr = Addr(0x3e8_f0b0);
-const STORY: Addr = Addr(0x4bc_dfe0);
-const POOL: Addr = Addr(0xabb_6918);
-const COMPONENT: Addr = Addr(0x3e8_bf70);
-const CATEGORY: Addr = Addr(0x3e8_c160);
-const PRESET: Addr = Addr(0x3e8_55a0);
+const COLLECTIONS: Addr = internal::LOOK_COLLECTIONS;
+const REMOVE: Addr = vise::MISC::_REMOVE_OUTFIT_COLLECTION_ITEM;
+const STORY: Addr = vise::PERSCHAR::_GET_PERSCHAR_OUTFIT;
+const POOL: Addr = internal::PED_POOL;
+const COMPONENT: Addr = vise::PED::IS_META_PED_USING_COMPONENT;
+const CATEGORY: Addr = vise::PED::_IS_PED_WEARING_ITEM_IN_CATEGORY;
+const PRESET: Addr = vise::PED::_GET_EQUIPPED_OUTFIT_FOR_PED;
 
 // Restrict all ten functions, including the callbacks, to the exact
 // 1794606036 image (resolver) and recheck the loaded bytes before use.
 #[rustfmt::skip]
 const HELPERS: [(Addr, &[u8]);10] = [
-    (Addr(0x526e340), b"\x56\x48\x83\xec\x20\xe8"), // PedResolve
-    (Addr(0x1ad8d40), b"\x56\x57\x53\x48\x83\xec\x20\x48\x89\xce"), // LookNewInv
-    (Addr(0x1ad8a60), b"\x41\xb0\x02\xe9\xa8\x03\x00\x00"), // LookAttachPed
-    (Addr(0x2772770), b"\x55\x41\x57\x41\x56\x41\x55\x41\x54\x56\x57\x53\x48\x81\xec\xa8"), // LookFillItem
-    (Addr(0x27993d0), b"\x41\x56\x56\x57\x53\x48\x81\xec\x98\x00\x00\x00\x89\xce"), // OutfitCollectionRequest
-    (Addr(0x384fd20), b"\x56\x57\x48\x83\xec\x78\x44\x8b\x01\x49\x81\xf8\xff\xff\x01\x00"), // LookOnBuilt
-    (Addr(0x2fa9450), b"\x48\x85\xc9\x74\x0e\x8b\x02\x89\x01"), // LookCopy20
-    (Addr(0x2799220), b"\x8b\x09\xe9\x99\x92\xfd\xff"), // LookOnFailedFree
-    (Addr(0x13b41f0), b"\x48\x85\xc9\x74\x04\x8b\x02\x89\x01\xc3"), // LookCopy4
-    (Addr(0x4380), b"\xc3"), // LookDestroyNop
+    (internal::PED_RESOLVE, b"\x56\x48\x83\xec\x20\xe8"), // PedResolve
+    (internal::LOOK_NEW_INV, b"\x56\x57\x53\x48\x83\xec\x20\x48\x89\xce"), // LookNewInv
+    (internal::LOOK_ATTACH_PED, b"\x41\xb0\x02\xe9\xa8\x03\x00\x00"), // LookAttachPed
+    (internal::LOOK_FILL_ITEM, b"\x55\x41\x57\x41\x56\x41\x55\x41\x54\x56\x57\x53\x48\x81\xec\xa8"), // LookFillItem
+    (internal::OUTFIT_COLLECTION_REQUEST, b"\x41\x56\x56\x57\x53\x48\x81\xec\x98\x00\x00\x00\x89\xce"), // OutfitCollectionRequest
+    (internal::LOOK_ON_BUILT, b"\x56\x57\x48\x83\xec\x78\x44\x8b\x01\x49\x81\xf8\xff\xff\x01\x00"), // LookOnBuilt
+    (internal::LOOK_COPY20, b"\x48\x85\xc9\x74\x0e\x8b\x02\x89\x01"), // LookCopy20
+    (internal::LOOK_ON_FAILED_FREE, b"\x8b\x09\xe9\x99\x92\xfd\xff"), // LookOnFailedFree
+    (internal::LOOK_COPY4, b"\x48\x85\xc9\x74\x04\x8b\x02\x89\x01\xc3"), // LookCopy4
+    (internal::LOOK_DESTROY_NOP, b"\xc3"), // LookDestroyNop
 ];
 
 fn word<const N: usize>(bytes: &[u8], offset: usize) -> Option<[u8; N]> {

@@ -3,6 +3,7 @@
 //! the first second. Keep the player's walking position on the barge,
 //! advancing it with the left stick while the rig supplies the boat motion.
 
+use crate::modaddr::vise;
 use super::super::{stretch, switch};
 use super::{car, walkway};
 use super::{Addr, GET_COORDS, IS_PED_ON_FOOT, PLATE_TOP, World, call, flat, hold, put, remember, unplace};
@@ -10,8 +11,8 @@ use super::{Addr, GET_COORDS, IS_PED_ON_FOOT, PLATE_TOP, World, call, flat, hold
 #[path = "shopcruisenative.rs"]
 pub(in crate::shoprooms) mod routes;
 
-const CAMERA_ROTATION: Addr = Addr(0x3cd_1fc0);
-pub(in crate::shoprooms) const DEAD_OR_DYING: Addr = Addr(0x4bd_0030);
+const CAMERA_ROTATION: Addr = vise::CAMERA::GET_GAMEPLAY_CAM_ROT;
+pub(in crate::shoprooms) const DEAD_OR_DYING: Addr = vise::PED::IS_PED_DEAD_OR_DYING;
 
 /// A point in the level deck's local axes. A turn with the ship is not a step.
 pub(in crate::shoprooms) fn local(p: [f32; 3], floor: [f32; 3], heading: f32) -> [f32; 3] {

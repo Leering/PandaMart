@@ -17,7 +17,7 @@ use std::sync::Mutex;
 use larp_hle::settings::shop as menu;
 
 use super::{Rooms, call, mm3, place, read, token_of, u64_at, unplace, with_program, TASK_PIN, TASK_UNPIN};
-use crate::modaddr::Addr;
+use crate::modaddr::{Addr, vise};
 use crate::shopmoney::{Ask, money};
 
 #[path = "shopcruisedeck.rs"]
@@ -111,44 +111,44 @@ const BOAT: &str = "speeder700gt";
 /// mm3("System.Threading.Tasks.Task`1<RSGS.Core.Vehicle>") (shopstretch.rs).
 const VEHICLE_TASK: u64 = 0xb160_382e_3f59_ff92;
 
-const CREATE_VEHICLE: Addr = Addr(0x4a8_0260);
-const DOES_EXIST: Addr = Addr(0x3c0_7510);
-const GET_COORDS: Addr = Addr(0x3c0_9d00);
-const GET_HEADING: Addr = Addr(0x3c0_9ed0);
-const SET_COORDS: Addr = Addr(0x3c1_3760);
-const SET_HEADING: Addr = Addr(0x3c1_3b80);
-const SET_VISIBLE: Addr = Addr(0x3c1_4f80);
-const FREEZE: Addr = Addr(0x3c0_8a00);
-const REQUEST_COLLISION: Addr = Addr(0x446_9e80);
-const INTO_VEHICLE: Addr = Addr(0x4bf_8ea0);
-const ENGINE_ON: Addr = Addr(0x4a9_3160);
-const SET_BOAT_ANCHOR: Addr = Addr(0x4a8_e620);
-const SET_BOAT_LOW_LOD_ANCHOR_DISTANCE: Addr = Addr(0x4a8_e740);
-const SET_VEHICLE_LOD_MULTIPLIER: Addr = Addr(0x4a9_3cd0);
-const ACTIVATE_PHYSICS: Addr = Addr(0x44f_bb70);
-const FORWARD_SPEED: Addr = Addr(0x4a9_33c0);
-pub(super) const IS_PED_ON_FOOT: Addr = Addr(0x4bd_1280);
-const CLEAR_NOW: Addr = Addr(0x44b_d5c0);
-const SET_ENTITY_AS_MISSION_ENTITY: Addr = Addr(0x3c1_2f00);
-const DELETE_VEHICLE: Addr = Addr(0x4a8_0530);
+const CREATE_VEHICLE: Addr = vise::VEHICLE::_CREATE_VEHICLE_FROM_SETUP_ASYNC;
+const DOES_EXIST: Addr = vise::ENTITY::DOES_ENTITY_EXIST;
+const GET_COORDS: Addr = vise::ENTITY::GET_ENTITY_COORDS;
+const GET_HEADING: Addr = vise::ENTITY::GET_ENTITY_HEADING;
+const SET_COORDS: Addr = vise::ENTITY::SET_ENTITY_COORDS;
+const SET_HEADING: Addr = vise::ENTITY::SET_ENTITY_HEADING;
+const SET_VISIBLE: Addr = vise::ENTITY::SET_ENTITY_VISIBLE;
+const FREEZE: Addr = vise::ENTITY::FREEZE_ENTITY_POSITION;
+const REQUEST_COLLISION: Addr = vise::STREAMING::REQUEST_COLLISION_AT_COORD;
+const INTO_VEHICLE: Addr = vise::PED::SET_PED_INTO_VEHICLE;
+const ENGINE_ON: Addr = vise::VEHICLE::SET_VEHICLE_ENGINE_ON;
+const SET_BOAT_ANCHOR: Addr = vise::VEHICLE::SET_BOAT_ANCHOR;
+const SET_BOAT_LOW_LOD_ANCHOR_DISTANCE: Addr = vise::VEHICLE::SET_BOAT_LOW_LOD_ANCHOR_DISTANCE;
+const SET_VEHICLE_LOD_MULTIPLIER: Addr = vise::VEHICLE::SET_VEHICLE_LOD_MULTIPLIER;
+const ACTIVATE_PHYSICS: Addr = vise::PHYSICS::ACTIVATE_PHYSICS;
+const FORWARD_SPEED: Addr = vise::VEHICLE::SET_VEHICLE_FORWARD_SPEED;
+pub(super) const IS_PED_ON_FOOT: Addr = vise::PED::IS_PED_ON_FOOT;
+const CLEAR_NOW: Addr = vise::TASK::CLEAR_PED_TASKS_IMMEDIATELY;
+const SET_ENTITY_AS_MISSION_ENTITY: Addr = vise::ENTITY::SET_ENTITY_AS_MISSION_ENTITY;
+const DELETE_VEHICLE: Addr = vise::VEHICLE::DELETE_VEHICLE;
 /// GET_ENTITY_SPEED (entity 2) -> m/s.
-const SPEED: Addr = Addr(0x3c0_a900);
-const CREATE_PED: Addr = Addr(0x4bc_8dc0);
-const DELETE_PED: Addr = Addr(0x4bc_9280);
-const BLOCK_EVENTS: Addr = Addr(0x4bd_5cb0);
-const KEEP_TASK: Addr = Addr(0x4bd_95e0);
-const INVINCIBLE: Addr = Addr(0x3c1_4370);
-const SET_ROTATION: Addr = Addr(0x3c1_4d00);
-const SET_COORDS_NO_OFFSET: Addr = Addr(0x3c1_36d0);
+const SPEED: Addr = vise::ENTITY::GET_ENTITY_SPEED;
+const CREATE_PED: Addr = vise::PED::_CREATE_PED_OUTFIT;
+const DELETE_PED: Addr = vise::PED::DELETE_PED;
+const BLOCK_EVENTS: Addr = vise::PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS;
+const KEEP_TASK: Addr = vise::PED::SET_PED_KEEP_TASK;
+const INVINCIBLE: Addr = vise::ENTITY::SET_ENTITY_INVINCIBLE;
+const SET_ROTATION: Addr = vise::ENTITY::SET_ENTITY_ROTATION;
+const SET_COORDS_NO_OFFSET: Addr = vise::ENTITY::SET_ENTITY_COORDS_NO_OFFSET;
 /// IS_ENTITY_IN_WATER (entity 2).
-const IN_WATER: Addr = Addr(0x3c0_e0a0);
+const IN_WATER: Addr = vise::ENTITY::IS_ENTITY_IN_WATER;
 /// CAMERA::_INITIATE_SCREEN_FADE_OUT (request name hash, ms, six more cells
 /// 0) and _REVOKE_SCREEN_FADE_OUT (request name hash, fade-in ms, 0), the
 /// game's fades (the vise docs, cam-hud-streaming: DO_SCREEN_FADE_* are gone),
 /// IS_SCREEN_FADED_OUT.
-const FADE_OUT: Addr = Addr(0x3cd_38f0);
-const FADE_REVOKE: Addr = Addr(0x3cd_6350);
-const FADED_OUT: Addr = Addr(0x3cd_4910);
+const FADE_OUT: Addr = vise::CAMERA::_INITIATE_SCREEN_FADE_OUT;
+const FADE_REVOKE: Addr = vise::CAMERA::_REVOKE_SCREEN_FADE_OUT;
+const FADED_OUT: Addr = vise::CAMERA::IS_SCREEN_FADED_OUT;
 const PILOT_FADE: &str = "pandamart_harbour_pilot";
 /// The short fade on every jump of his (aboard, ashore, below, the lines
 /// below decks): out before the move, back once he stands where he went.
@@ -160,12 +160,12 @@ const JUMP_FADE_MS: u64 = 500;
 /// target), IS_PED_A_PLAYER, IS_ENTITY_A_MISSION_ENTITY, CLEAR_PED_TASKS
 /// (as shopguards.rs).
 const CALM_NEAR: f32 = 40.0;
-const GET_REL_GROUP: Addr = Addr(0x4bc_d6a0);
-const REL_BETWEEN: Addr = Addr(0x4bd_b410);
-const IN_COMBAT: Addr = Addr(0x3cd_46a0);
-const IS_A_PLAYER: Addr = Addr(0x4bc_fb50);
-const IS_MISSION: Addr = Addr(0x3c0_d820);
-const CLEAR_TASKS: Addr = Addr(0x44b_d630);
+const GET_REL_GROUP: Addr = vise::PED::GET_PED_RELATIONSHIP_GROUP_HASH;
+const REL_BETWEEN: Addr = vise::PED::SET_RELATIONSHIP_BETWEEN_GROUPS;
+const IN_COMBAT: Addr = vise::PED::IS_PED_IN_COMBAT;
+const IS_A_PLAYER: Addr = vise::PED::IS_PED_A_PLAYER;
+const IS_MISSION: Addr = vise::ENTITY::IS_ENTITY_A_MISSION_ENTITY;
+const CLEAR_TASKS: Addr = vise::TASK::CLEAR_PED_TASKS;
 
 fn joaat(text: &str) -> u32 {
     let mut h: u32 = 0;
@@ -179,16 +179,16 @@ fn joaat(text: &str) -> u32 {
     h.wrapping_add(h << 15)
 }
 /// GET_WATER_HEIGHT (place 2, out pointer): whether there is water under.
-const WATER_HEIGHT: Addr = Addr(0x4a8_79a0);
+const WATER_HEIGHT: Addr = vise::WATER::GET_WATER_HEIGHT;
 /// GET_INTERIOR_AT_COORDS (place 2), PIN_INTERIOR_IN_MEMORY (id),
 /// IS_INTERIOR_READY (id).
-const GET_INTERIOR_AT_COORDS: Addr = Addr(0x3e8_5d40);
-const PIN_INTERIOR: Addr = Addr(0x3e8_e980);
-const IS_INTERIOR_READY: Addr = Addr(0x3e8_bdf0);
+const GET_INTERIOR_AT_COORDS: Addr = vise::INTERIOR::GET_INTERIOR_AT_COORDS;
+const PIN_INTERIOR: Addr = vise::INTERIOR::PIN_INTERIOR_IN_MEMORY;
+const IS_INTERIOR_READY: Addr = vise::INTERIOR::IS_INTERIOR_READY;
 /// SET_ENTITY_MAX_SPEED (entity 2, m/s; run 678: alone it did not hold the
 /// boat, 27.2 m/s) and SET_VEHICLE_MAX_SPEED (vehicle 2, m/s).
-const MAX_SPEED: Addr = Addr(0x3c1_47f0);
-const VEHICLE_MAX_SPEED: Addr = Addr(0x4a9_3d30);
+const MAX_SPEED: Addr = vise::ENTITY::SET_ENTITY_MAX_SPEED;
+const VEHICLE_MAX_SPEED: Addr = vise::VEHICLE::SET_VEHICLE_MAX_SPEED;
 /// Its top speed at the helm, m/s (about 23 knots).
 const MAX_SPEED_MS: f32 = 12.0;
 
@@ -477,7 +477,7 @@ pub(crate) fn ask(key: u32) {
     menu::status_args("Paying {0} for the cruise ship.", &[&money(i64::from(price()))]);
 }
 
-const INVENTORY_ID_FROM_PED: Addr = Addr(0x3e8_a2d0);
+const INVENTORY_ID_FROM_PED: Addr = vise::INVENTORY::_INVENTORY_GET_INVENTORY_ID_FROM_PED;
 
 /// The purchase's steps, on the hook's script thread.
 ///
@@ -652,8 +652,8 @@ fn pilot_leg(a: [f32; 2], b: [f32; 2]) -> bool {
 }
 
 const WAYPOINT_KEY: u32 = 0x4352_5507;
-const MARKED: Addr = Addr(0x44c_0de0);
-const MARKER: Addr = Addr(0x44b_e440);
+const MARKED: Addr = vise::MAP::IS_WAYPOINT_ACTIVE;
+const MARKER: Addr = vise::MAP::_GET_WAYPOINT_COORDS;
 const DESTS: [Dest; 7] = [
     Dest { key: 0x4352_5501, name: "South of Fisher Island", route: &[[1500.0, -2600.0]] },
     Dest { key: 0x4352_5502, name: "The open sea", route: &[[2100.0, -2950.0], [2600.0, -3300.0]] },

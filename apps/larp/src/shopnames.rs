@@ -7,7 +7,7 @@
 //!    `_GET_TYPE` (0x3e8e1c0: key, index, 0), `_GET_NUM_VALUES` (0x3e8e160:
 //!    key, type, 0) and `_GET_VALUE` (0x3e8e220: key, type, index, 0), which
 //!    gives a label hash.
-//! 2. A label hash's text, as native 0x2383CE86E9D52467 (0x37589b0) makes it
+//! 2. A label hash's text, as native HUD::_CREATE_LOCALIZED_TEXT (0x37589b0) makes it
 //!    but without its script object: under the script command lock
 //!    (`image+0xaad44e0`; 0x4b40 takes it, 0x4d9dab0 gives it back),
 //!    0x3756d50(holder, hint, label, null, 0, 0, null) puts a pooled,
@@ -27,25 +27,25 @@
 //! `LARP_SHOP_NAMES=0` turns this off; `LARP_SHOP_NAMES_LABELS=<hex>,...`
 //! logs those labels' text (a probe).
 
-use crate::modaddr::Addr;
+use crate::modaddr::{Addr, internal, vise};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Instant;
 
 use larp_hle::settings::shop as menu;
 
-const NUM_TYPES: Addr = Addr(0x3e8_e100);
-const NUM_VALUES: Addr = Addr(0x3e8_e160);
-const GET_TYPE: Addr = Addr(0x3e8_e1c0);
-const GET_VALUE: Addr = Addr(0x3e8_e220);
-const ITEM_INFO: Addr = Addr(0x3e8_cf10);
-const LOCK: Addr = Addr(0x4b40);
-const UNLOCK: Addr = Addr(0x4d9_dab0);
-const COMMAND_LOCK: Addr = Addr(0xaad_44e0);
-const MAKE: Addr = Addr(0x375_6d50);
-const GET_TEXT: Addr = Addr(0x100_b8d0);
-const RELEASE: Addr = Addr(0x11e_2830);
-const LABEL_VTABLE: Addr = Addr(0x650_1920);
+const NUM_TYPES: Addr = vise::ITEMDATABASE::_ITEMDATABASE_LOCALIZATION_GET_NUM_LABEL_TYPES;
+const NUM_VALUES: Addr = vise::ITEMDATABASE::_ITEMDATABASE_LOCALIZATION_GET_NUM_VALUES;
+const GET_TYPE: Addr = vise::ITEMDATABASE::_ITEMDATABASE_LOCALIZATION_GET_TYPE;
+const GET_VALUE: Addr = vise::ITEMDATABASE::_ITEMDATABASE_LOCALIZATION_GET_VALUE;
+const ITEM_INFO: Addr = vise::ITEMDATABASE::ITEMDATABASE_FILLOUT_ITEM_INFO;
+const LOCK: Addr = internal::LOCK;
+const UNLOCK: Addr = internal::UNLOCK;
+const COMMAND_LOCK: Addr = internal::COMMAND_LOCK;
+const MAKE: Addr = internal::TEXT_MAKE;
+const GET_TEXT: Addr = internal::TEXT_GET;
+const RELEASE: Addr = internal::TEXT_RELEASE;
+const LABEL_VTABLE: Addr = internal::LABEL_VTABLE;
 /// A text-block hint that names no block: every loaded block is searched.
 const NO_HINT: u64 = 0xffff_ffff_0000_0000;
 /// The PE time stamp of build 1794606036.
@@ -157,14 +157,12 @@ pub(crate) fn build_check(image: usize) -> Result<(), String> {
     if stamp != BUILD && !crate::modaddr::resolving() {
         return Err(format!("time stamp {stamp:#x}, not build 1794606036's {BUILD:#x}"));
     }
-    // With the native trace on, the lock's first bytes are its detour
-    // (nativetrace.rs), which takes the lock as before (run 90).
-    let traced = std::env::var_os("LARP_NATIVE_TRACE").is_some();
     for (rva, bytes) in PROLOGUES {
-        if rva == LOCK && traced {
-            continue;
-        }
-        if read(image + rva, bytes.len()).as_deref() != Some(bytes) {
+        // The lock may start with a hook: a host's, or the native trace's
+        // (nativetrace.rs). It takes the lock as before (run 90). The other
+        // four and the vtable below still tell the build.
+        let good = if rva == LOCK { crate::titlecode::callable(image, rva, bytes) } else { crate::titlecode::original(image + rva, bytes) };
+        if !good {
             return Err(format!("title+{rva:#x} does not start as expected"));
         }
     }
@@ -172,6 +170,35 @@ pub(crate) fn build_check(image: usize) -> Result<(), String> {
         return Err("the label string's vtable is not as expected".into());
     }
     Ok(())
+}
+
+#[cfg(windows)]
+#[test]
+fn the_build_check_takes_a_hook_on_the_lock_only() {
+    use crate::titlecode::fake::{Memory, hook};
+    let t = Memory::title();
+    let to = hook as *const () as usize;
+    t.put(0, b"MZ");
+    t.put(0x3c, &0x80u32.to_le_bytes());
+    t.put(0x88, &BUILD.to_le_bytes());
+    for (rva, bytes) in PROLOGUES {
+        t.put(rva.key(), bytes);
+    }
+    t.put(LABEL_VTABLE.key() + 0x18, &((t.0 + GET_TEXT.key()) as u64).to_le_bytes());
+    assert_eq!(build_check(t.0), Ok(()));
+    for (rva, bytes) in PROLOGUES {
+        t.hook(rva.key(), bytes, 5, to);
+        assert_eq!(build_check(t.0).is_ok(), rva == LOCK, "{rva:#x}");
+        t.put(rva.key(), bytes);
+    }
+    // A hooked lock does not hide another build.
+    t.hook(LOCK.key(), PROLOGUES[0].1, 12, to);
+    assert_eq!(build_check(t.0), Ok(()));
+    t.put(MAKE.key(), &[0xcc]);
+    assert!(build_check(t.0).is_err());
+    t.put(MAKE.key(), PROLOGUES[2].1);
+    t.put(0x88, &(BUILD + 1).to_le_bytes());
+    assert!(build_check(t.0).is_err());
 }
 
 /// What a native handler is given (as in `shop.rs`).
@@ -393,19 +420,18 @@ pub(crate) unsafe fn item_name(image: usize, key: u32) -> (Option<String>, u32, 
     (name, types, found)
 }
 
-/// The garages' names as the title's own labels give them (runs 823 and
-/// 931's "shop names" lines; "Garage (NN)" for the three whose label is the
-/// bare "Garage"), shown from the start: the title's labels are looked up
+/// Garage names from runs 823 and 931. The three generic "Garage" labels
+/// use their PandaMart entrances. Show names from the start since labels are looked up
 /// row by row from 20 s on and the houses were named only about a minute in,
 /// so a list opened early showed "house_02_03a8c82a" (the photographer's run
 /// 931, frame ph-list-garages). The homes are named by shopentry's table.
 const GARAGE_NAMES: [(u32, &str); 21] = [
     (0x03a8_c82a, "Del Rio Boulevard Garage"),
-    (0x1d28_5cdb, "Garage (04)"),
+    (0x1d28_5cdb, "Diablo Roofing"),
     (0x1d29_20c4, "Bonita Court Garage"),
     (0x2579_7657, "Atlantic Court Garage"),
     (0x3a65_e599, "Paradise Garage"),
-    (0x3bb3_ec12, "Garage (11)"),
+    (0x3bb3_ec12, "Pegassi Residences Garage"),
     (0x3ce7_6600, "Mitchel Auto Center"),
     (0x4035_403b, "Vela Rota Drive Garage"),
     (0x4b6d_c92f, "Store n' Bolt"),
@@ -416,7 +442,7 @@ const GARAGE_NAMES: [(u32, &str); 21] = [
     (0x7223_969a, "Wyatt Motors"),
     (0x7225_4fb4, "Thompson Court Garage"),
     (0x8239_8b06, "Shore Court Garage"),
-    (0x846a_e545, "Garage (24)"),
+    (0x846a_e545, "Persistence Road Garage"),
     (0xa5e2_22d4, "Caledonia Boulevard Garage"),
     (0xba1c_a319, "Domestic Timbers Garage"),
     (0xbb1c_2bf6, "NE 15th Street Garage"),
@@ -425,6 +451,26 @@ const GARAGE_NAMES: [(u32, &str); 21] = [
 
 fn garage_name(key: u32) -> Option<&'static str> {
     GARAGE_NAMES.iter().find(|g| g.0 == key).map(|g| g.1)
+}
+
+/// Preserve the old listing number in the description for existing owners.
+pub(crate) fn numbered_garage(key: u32) -> Option<(&'static str, &'static str)> {
+    let number = match key {
+        crate::shopentry::DIABLO_GARAGE => "04",
+        crate::shopentry::PEGASSI_GARAGE => "11",
+        crate::shopentry::PERSISTENCE_GARAGE => "24",
+        _ => return None,
+    };
+    Some((garage_name(key)?, number))
+}
+
+#[test]
+fn numbered_garages_show_their_entrance_names() {
+    for (key, number) in [(0x1d28_5cdb, "04"), (0x3bb3_ec12, "11"), (0x846a_e545, "24")] {
+        let way = crate::shopentry::WAYS.iter().find(|w| w.key == key).unwrap();
+        assert_eq!(numbered_garage(key), Some((way.name, number)));
+    }
+    assert_eq!(numbered_garage(0x03a8_c82a), None);
 }
 
 /// A row to name.
@@ -544,6 +590,11 @@ unsafe fn step(image: usize, s: &mut State) {
         let w = &mut s.wants[s.cursor];
         s.cursor += 1;
         if w.name.is_some() {
+            continue;
+        }
+        // The title would overwrite the street name with "Garage".
+        if let Some((name, _)) = numbered_garage(w.key) {
+            w.name = Some(name.to_owned());
             continue;
         }
         done += 1;

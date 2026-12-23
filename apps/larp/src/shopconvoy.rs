@@ -1,15 +1,16 @@
 //! Momentum assist for the single armored medical ride. Keep the truck's
 //! normal collision response and steering. Never mutate shared handling data.
+use crate::modaddr::vise;
 use super::{Addr, ENGINE, Entity, HANDBRAKE, Pos, RESUME, air, call, dist, f, valid};
 use crate::shoprooms::{LOS_PROBE, SHAPE_RESULT, guards};
 
-const FORWARD_VECTOR: Addr = Addr(0x3c0_9e60);
-const FORWARD_SPEED: Addr = Addr(0x4a9_33c0);
-const STRONG: Addr = Addr(0x4a9_49c0);
-const BURST: Addr = Addr(0x4a9_4d40);
-const INVINCIBLE: Addr = Addr(0x3c1_4370);
-const IN_AIR: Addr = Addr(0x3c0_ded0);
-const IN_WATER: Addr = Addr(0x3c0_e0a0);
+const FORWARD_VECTOR: Addr = vise::ENTITY::GET_ENTITY_FORWARD_VECTOR;
+const FORWARD_SPEED: Addr = vise::VEHICLE::SET_VEHICLE_FORWARD_SPEED;
+const STRONG: Addr = vise::VEHICLE::SET_VEHICLE_STRONG;
+const BURST: Addr = vise::VEHICLE::SET_VEHICLE_TYRES_CAN_BURST;
+const INVINCIBLE: Addr = vise::ENTITY::SET_ENTITY_INVINCIBLE;
+const IN_AIR: Addr = vise::ENTITY::IS_ENTITY_IN_AIR;
+const IN_WATER: Addr = vise::ENTITY::IS_ENTITY_IN_WATER;
 
 // The truck and its driver are new entities owned by this dispatch. Restore
 // defaults independently on release, even if one was lost en route.

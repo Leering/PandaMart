@@ -1,5 +1,5 @@
 // [x, y, floor z, heading in degrees]. The perch lifts the macaw above floor level.
-pub(super) const SPOTS: [super::Post; 45] = [
+pub(super) const SPOTS: [super::Post; 52] = [
     // Leonida Keys Trailer, cleared floor by the stereo and beside the bed.
     super::pet(0x3bbf_01dd, super::CAT, [-2683.89, -6050.81, 3.06, 247.00]),
     super::pet(0x3bbf_01dd, super::DOG, [-2678.47, -6052.13, 3.06, 90.00]),
@@ -62,4 +62,13 @@ pub(super) const SPOTS: [super::Post; 45] = [
     super::pet(0x504d_4804, super::DOG, [-1024.67, -1007.77, 35.51, 305.00]),
     super::pet(0x504d_4804, super::MACAW, [-1020.60, -1004.35, 35.51, 115.00]),
     super::pet(0x504d_4804, super::IGUANA, [-1024.66, -1004.38, 35.51, 185.00]),
+    // Starfish Island Mansion
+    super::pet(crate::shopentry::STARFISH_MANSION, super::CAT, [577.47, 371.96, 3.77, 299.0]),
+    super::pet(crate::shopentry::STARFISH_MANSION, super::DOG, [581.29, 373.58, 3.77, 119.0]),
+    super::pet(crate::shopentry::STARFISH_MANSION, super::MACAW, [583.68, 367.80, 3.77, 119.0]),
+    super::pet(crate::shopentry::STARFISH_MANSION, super::IGUANA, [573.38, 376.69, 3.77, 299.0]),
+    super::pet(crate::shopentry::STARFISH_MANSION, super::LARGE, [581.51, 376.55, 3.77, 29.0]),
+    // Lake Tallaloko Bungalow
+    super::pet(crate::shopentry::TALLALOKO_BUNGALOW, super::CAT, [-1952.85, 7047.29, 43.79, 197.0]),
+    super::pet(crate::shopentry::TALLALOKO_BUNGALOW, super::DOG, [-1947.72, 7046.55, 43.79, 107.0]),
 ];

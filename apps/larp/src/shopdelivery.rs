@@ -1,17 +1,17 @@
-//! My Vehicles can deliver the D10 and Furia on bare hubs. Only repair the
+//! My Vehicles can deliver a factory vehicle on bare hubs. Only repair the
 //! exact broken parts list on the player's matching personal vehicle.
 use super::{
     APPLY_PRESET, DOES_EXIST, GET_COORDS, ON_GROUND, PRESETS, array_u32, call, copy, items_on, unplace,
 };
-use crate::modaddr::Addr;
+use crate::modaddr::{Addr, vise};
 use crate::shop::{self, INVENTORY_ID_FROM_PED};
 use std::sync::{LazyLock, Mutex};
 
-const SPEED: Addr = Addr(0x3c0_a900);
-const IN_CAR: Addr = Addr(0x4bf_5fa0); // Same seat test as shoprides.
-const DEAD: Addr = Addr(0x4bd_0030);
-const SEAT_FREE: Addr = Addr(0x4a8_a720);
-const TYRE_BURST_IS: Addr = Addr(0x4a8_aaf0);
+const SPEED: Addr = vise::ENTITY::GET_ENTITY_SPEED;
+const IN_CAR: Addr = vise::PED::IS_PED_IN_VEHICLE; // Same seat test as shoprides.
+const DEAD: Addr = vise::PED::IS_PED_DEAD_OR_DYING;
+const SEAT_FREE: Addr = vise::VEHICLE::IS_VEHICLE_SEAT_FREE;
+const TYRE_BURST_IS: Addr = vise::VEHICLE::IS_VEHICLE_TYRE_BURST;
 
 struct Repair {
     name: &'static str,
@@ -40,6 +40,23 @@ const FURIA: Repair = Repair {
     preset: shop::joaat(b"furia_base_spec_preset0"),
     broken: [(138, 0x6abc_6f07_fcad_1f7d), (137, 0xc843_871f_e05a_1a34)],
 };
+
+// Paid Jubilee, delivery runs 064000 and 064511. Match the complete
+// unordered list. Paint, plate or part count alone cannot identify it.
+const JUBILEE: Repair = Repair {
+    name: "Jubilee",
+    spec: 0x5f94_64ca,
+    model: 0xdfed_afe6_af05_44ca,
+    preset: shop::joaat(b"jubilee_base_spec_preset0"),
+    broken: [(141, 0x4eaa_a1f6_215c_ad87), (140, 0x14fb_7b1a_704c_0708)],
+};
+
+const REPAIRS: &[Repair] = &[D10, FURIA, JUBILEE];
+
+/// A new showroom copy can start on bare hubs just like a delivery.
+pub(super) fn gallery_repair(spec: u32, parts: &mut [u32]) -> Option<u32> {
+    REPAIRS.iter().find(|r| r.spec == spec && r.incomplete(parts)).map(|r| r.preset)
+}
 
 impl Repair {
     fn incomplete(&self, parts: &mut [u32]) -> bool {
@@ -242,12 +259,29 @@ struct Seen {
     stage: Stage,
 }
 
-#[derive(PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Stage {
     Confirm,
-    ReadBack,
+    ReadBack { sent: u64, retried: bool },
+    Retry,
     Settle,
     Done,
+}
+
+impl Stage {
+    // A preset can still be streaming at the next 1.5 s poll. Give it two
+    // polls before permitting one retry, and never retry a changed kit.
+    fn observe(self, first: u64, now: u64, incomplete: bool) -> Self {
+        match self {
+            Self::Confirm if !incomplete => Self::Done,
+            Self::ReadBack { .. } | Self::Retry if !incomplete => Self::Settle,
+            Self::ReadBack { .. } | Self::Retry if now.saturating_sub(first) >= 12_000 => Self::Done,
+            Self::ReadBack { sent, .. } if now.saturating_sub(sent) < 3_000 => self,
+            Self::ReadBack { retried: false, .. } => Self::Retry,
+            Self::ReadBack { retried: true, .. } => Self::Done,
+            _ => self,
+        }
+    }
 }
 
 /// # Safety
@@ -291,9 +325,7 @@ pub(in crate::shoprooms) unsafe fn tick(image: usize, me: [u64; 2], now: u64) {
         }
         let owned = shop::children(image, inv, shop::personal_storage());
         watch.registration.refresh(image, inv, generation, now, &owned);
-        let d10 = owned.iter().any(|v| v.id == D10.spec);
-        let furia = owned.iter().any(|v| v.id == FURIA.spec);
-        if !d10 && !furia {
+        if !owned.iter().any(|v| REPAIRS.iter().any(|r| r.spec == v.id)) {
             watch.vehicles.clear();
             if watch.registration.empty() {
                 return;
@@ -307,25 +339,18 @@ pub(in crate::shoprooms) unsafe fn tick(image: usize, me: [u64; 2], now: u64) {
         let range = if watch.registration.boats.pending() { 250.0 } else { 100.0 };
         let near = super::super::vehicles_near(image, at, range);
         for &(model, pos, entry) in &near {
-            let repair = if d10 && model == D10.model {
-                Some(&D10)
-            } else if furia && model == FURIA.model {
-                Some(&FURIA)
-            } else {
-                None
-            };
-            if repair.is_none() && !watch.registration.tracks(model) {
+            if !watch.registration.tracks(model) {
                 continue;
             }
             let h = super::super::entity_handle(image, entry);
             if h == [0; 2] {
                 continue;
             }
-            let (owner, item) = copy::tie_of(image, h);
-            if owner != inv || item == [0; 4] {
+            let (owner, tie) = copy::tie_of(image, h);
+            if owner != inv || tie == [0; 4] {
                 continue;
             }
-            let boat = watch.registration.delivered_boat(image, inv, item, model);
+            let boat = watch.registration.delivered_boat(image, inv, tie, model);
             if let Some(order) = boat {
                 if generation == crate::modsave::generation() && crate::modsave::ready() {
                     watch.registration.boats.poll(image, generation, now, order, h, at, pos, &near);
@@ -339,20 +364,25 @@ pub(in crate::shoprooms) unsafe fn tick(image: usize, me: [u64; 2], now: u64) {
             // Isolate part ordering in the private Furia comparison. Keep
             // owner registration live, deferring only tracker removal while
             // the exact empty-hub kit is being confirmed and replaced.
+            let repair = REPAIRS.iter().find(|r| r.model == model);
             let preset_first = model == FURIA.model && repair.is_some()
                 && super::super::switch("LARP_FURIA_PRESET_FIRST").as_deref() == Some("1")
                 && super::super::switch("LARP_SHOP_VEHICLE_AUDIT").as_deref() == Some("1")
                 && super::super::switch("LARP_LOT_TEST").is_some();
             let defer_tracker = preset_first && image + super::MOD_ITEMS != 0
                 && image + PRESETS != 0 && image + APPLY_PRESET != 0
-                && !watch.vehicles.iter().any(|v| v.handle == h && v.item == item && v.stage != Stage::Confirm)
+                && !watch.vehicles.iter().any(|v| v.handle == h && v.item[2..] == tie[2..] && v.stage != Stage::Confirm)
                 && FURIA.incomplete(&mut items_on(image, h));
             if defer_tracker {
-                tracing::info!("Furia trial: defer tracker {:08x}:{:08x} until preset", item[2], item[3]);
+                tracing::info!("Furia trial: defer tracker {:08x}:{:08x} until preset", tie[2], tie[3]);
             }
-            watch.registration.live(image, generation, inv, h, item, model, defer_tracker);
+            // Use the canonical inventory GUID and require the purchase's
+            // current serial and personal storage on every observation.
+            let Some((item, spec)) = watch.registration.live(image, generation, inv, h, tie, model, defer_tracker) else {
+                continue;
+            };
             let Some(repair) = repair else { continue };
-            if item[2..] == [0; 2] || image + PRESETS == 0 || image + APPLY_PRESET == 0 {
+            if spec != repair.spec || image + PRESETS == 0 || image + APPLY_PRESET == 0 {
                 continue;
             }
             let name = repair.name;
@@ -361,14 +391,6 @@ pub(in crate::shoprooms) unsafe fn tick(image: usize, me: [u64; 2], now: u64) {
                 .iter_mut()
                 .find(|v| v.handle == h && v.item == item && v.model == model);
             if known.as_ref().is_some_and(|v| v.stage == Stage::Done || v.first_sample == now) {
-                continue;
-            }
-            // Inventory items and live ties have different word prefixes.
-            // Compare the serial pair in the player's own personal storage.
-            if !owned
-                .iter()
-                .any(|v| v.id == repair.spec && v.guid[2..] == item[2..])
-            {
                 continue;
             }
             let mut parts = items_on(image, h);
@@ -402,16 +424,22 @@ pub(in crate::shoprooms) unsafe fn tick(image: usize, me: [u64; 2], now: u64) {
                 }
                 continue;
             };
-            if matches!(v.stage, Stage::ReadBack | Stage::Settle) {
-                if v.stage == Stage::ReadBack {
-                    tracing::info!(
-                        "delivery: {name} {:08x}:{:08x} after preset: {} parts, original fault {}",
-                        item[2],
-                        item[3],
-                        parts.len(),
-                        repair.incomplete(&mut parts)
-                    );
-                }
+            let incomplete = repair.incomplete(&mut parts);
+            let previous = v.stage;
+            v.stage = previous.observe(v.first_sample, now, incomplete);
+            if matches!(previous, Stage::ReadBack { .. }) {
+                tracing::info!(
+                    "delivery: {name} {:08x}:{:08x} after preset: {} parts, original fault {incomplete}",
+                    item[2], item[3], parts.len()
+                );
+            }
+            if v.stage == Stage::Done && incomplete {
+                tracing::warn!("delivery: {name} {:08x}:{:08x} still incomplete, stopping repair", item[2], item[3]);
+            }
+            if matches!(v.stage, Stage::ReadBack { .. } | Stage::Done) {
+                continue;
+            }
+            if v.stage == Stage::Settle {
                 v.stage = Stage::Done;
                 if model != FURIA.model || now.saturating_sub(v.first_sample) > 12_000
                     || !restored_furia(parts.len(), parts_hash(&mut parts))
@@ -449,9 +477,16 @@ pub(in crate::shoprooms) unsafe fn tick(image: usize, me: [u64; 2], now: u64) {
                 }
                 continue;
             }
-            if !repair.incomplete(&mut parts) {
-                v.stage = Stage::Done;
-                continue;
+            let retried = v.stage == Stage::Retry;
+            if retried {
+                if image + SPEED == 0 || image + SEAT_FREE == 0 {
+                    continue;
+                }
+                let speed = f32::from_bits(call(image + SPEED, &h)[0] as u32);
+                let free = |seat| call(image + SEAT_FREE, &[h[0], h[1], seat])[0] & 0xff != 0;
+                if !can_settle(speed, free(u64::from(u32::MAX)), free(0)) {
+                    continue;
+                }
             }
             let mut out = 0u64;
             call(image + PRESETS, &[h[0], h[1], &mut out as *mut u64 as u64]);
@@ -463,13 +498,13 @@ pub(in crate::shoprooms) unsafe fn tick(image: usize, me: [u64; 2], now: u64) {
                 }
                 continue;
             }
-            // One application per live car. No writes to the garage record,
+            // One retry at most per live car. No writes to the garage record,
             // no replacement vehicle, no charge, and no changes to other kits.
             if model == FURIA.model && std::env::var_os("LARP_LOT_TEST").is_some() {
                 tyre_probe(image, h, "before preset");
             }
             call(image + APPLY_PRESET, &[h[0], h[1], u64::from(preset)]);
-            v.stage = Stage::ReadBack;
+            v.stage = Stage::ReadBack { sent: now, retried };
             tracing::info!(
                 "delivery: {name} {:08x}:{:08x} applied factory preset {preset:08x}",
                 item[2],
@@ -482,6 +517,65 @@ pub(in crate::shoprooms) unsafe fn tick(image: usize, me: [u64; 2], now: u64) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn jubilee_repairs_only_the_stripped_delivery() {
+        let mut kit = vec![
+            0x0158_6b95, 0x7681_81ad, 0x240d_ea09, 0x8f6c_99f0, 0xa86b_1720, 0x3359_84e0, 0x3a5e_7f0c,
+            0x3649_db33, 0xf1cf_0d89, 0xc59a_03ab, 0x0d4b_6f95, 0xfa62_e35f, 0x2954_c7e7, 0xf993_25a2,
+            0x5475_68b0, 0xa47c_7007, 0x05f5_0f71, 0xe4b5_3d8d, 0xbc9e_52e4, 0x582a_e550, 0x13df_a405,
+            0x1771_567a, 0x5e7b_5550, 0x89f8_8ab3, 0x674d_1aa8, 0xbcf1_51cd, 0x2a99_048e, 0x19e5_4102,
+            0xc37b_fb6b, 0x785d_7af9, 0x78a6_86bb, 0x80a3_06cf, 0x0f6f_331d, 0x9dbf_0777, 0x808c_9b0c,
+            0xa1d8_4d71, 0x9745_2b3f, 0x1da7_6c59, 0x7a40_ad30, 0x172c_c303, 0xf95b_2eb3, 0xaacc_e8a4,
+            0x5b57_d780, 0xc387_adfc, 0x4f1b_49cc, 0xe07e_9b46, 0xb8a8_476e, 0xbc61_f4c6, 0xe3ce_7611,
+            0x02d4_1a6b, 0x7088_76eb, 0xfc70_2453, 0x67d5_3b08, 0xd249_43b1, 0xc4a6_8e95, 0xaf0d_24ea,
+            0x6cdf_7baa, 0x00d3_4c67, 0x1a07_23f2, 0xeaa8_af33, 0x232b_e68a, 0x4dbc_b422, 0x1296_d630,
+            0x94b4_b4bc, 0x94dd_81f3, 0x1dfb_7dd6, 0xf9c2_70bb, 0x0baf_33d1, 0x008b_11db, 0xf805_cc9d,
+            0x5f43_12f0, 0x502b_23b2, 0x6a65_8aff, 0x1053_55cd, 0x68f8_21b8, 0x9cb3_ddf1, 0xc5b6_704a,
+            0xff4b_7662, 0xb206_57f0, 0xb244_e1a6, 0xc1f7_362b, 0x6a51_4e40, 0x05d4_4796, 0x362a_596f,
+            0xbe39_32fb, 0xd362_85c3, 0x946d_e78b, 0x94c0_4466, 0xf827_3c61, 0x670f_8d4c, 0x288a_c35c,
+            0x39c9_2275, 0x78bb_df09, 0x1ce2_69db, 0x1c06_d296, 0x19ac_f96a, 0xebb5_63de, 0x7ade_d864,
+            0xd8f6_1c7f, 0x7062_ded2, 0x81c0_c69b, 0xb652_a0bb, 0xf3dd_47ef, 0x42f9_fbfd, 0x18b0_78d1,
+            0x86dc_1a2a, 0x310b_ca53, 0x4359_8a94, 0x0180_c1fb, 0x5b4d_a05c, 0x70ba_620a, 0xa56c_d96e,
+            0xce9f_0cf4, 0x99f1_6c5d, 0x6e48_e7fb, 0x5dbe_22d4, 0x9457_c153, 0xa364_dfcd, 0x876f_6d18,
+            0x19f4_9b7b, 0x83f1_7461, 0xde6c_6db6, 0x3d6b_5b2b, 0x951d_9c0c, 0xd888_2d17, 0xb683_1b62,
+            0x7520_77dc, 0xe609_39ae, 0xd885_09b0, 0x7aa9_e314, 0xe494_ebe3, 0xf69f_a05f, 0x70ac_d1f4,
+            0x1b4d_3416, 0x1a13_bcb2, 0x118e_c0a0, 0x41f7_625a, 0xf2cd_8e3e, 0x14d5_ca7f, 0xdc67_eca1,
+        ];
+        kit.reverse();
+        assert_eq!(JUBILEE.preset, 0xff09_083b);
+        assert_eq!(crate::shopvalet::vehicle_model(JUBILEE.spec), Some(JUBILEE.model));
+        assert_eq!(gallery_repair(JUBILEE.spec, &mut kit), Some(JUBILEE.preset));
+        assert_eq!(gallery_repair(D10.spec, &mut kit), None);
+        kit.push(shop::joaat(b"advanced_tracker"));
+        assert!(JUBILEE.incomplete(&mut kit));
+        kit[0] ^= 1;
+        assert!(!JUBILEE.incomplete(&mut kit));
+        kit.retain(|&id| id != shop::joaat(b"advanced_tracker"));
+        assert_eq!(gallery_repair(JUBILEE.spec, &mut kit), None);
+    }
+
+    #[test]
+    fn unchanged_fault_waits_for_streaming_and_gets_at_most_one_retry() {
+        let first = Stage::ReadBack { sent: 1_500, retried: false };
+        assert_eq!(first.observe(0, 3_000, true), first);
+        assert_eq!(first.observe(0, 4_500, true), Stage::Retry);
+        assert_eq!(Stage::Retry.observe(0, 6_000, true), Stage::Retry);
+        assert_eq!(Stage::Retry.observe(0, 12_000, true), Stage::Done);
+        let second = Stage::ReadBack { sent: 6_000, retried: true };
+        assert_eq!(second.observe(0, 7_500, true), second);
+        assert_eq!(second.observe(0, 9_000, true), Stage::Done);
+        assert_eq!(Stage::Done.observe(0, 10_500, true), Stage::Done);
+    }
+
+    #[test]
+    fn changed_kit_stops_preset_writes_even_when_waiting_for_an_empty_car() {
+        assert_eq!(Stage::Confirm.observe(0, 1_500, false), Stage::Done);
+        let sent = Stage::ReadBack { sent: 1_500, retried: false };
+        assert_eq!(sent.observe(0, 3_000, false), Stage::Settle);
+        assert_eq!(Stage::Retry.observe(0, 6_000, false), Stage::Settle);
+        assert_eq!(Stage::Settle.observe(0, 7_500, true), Stage::Settle);
+    }
 
     #[test]
     fn hub_measurements_require_four_distinct_valid_bones() {

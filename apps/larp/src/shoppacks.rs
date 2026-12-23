@@ -16,6 +16,7 @@
 //! ba1ca319-domestic-timbers-garage.txt) gets the same Customize page: its
 //! packs are the garage:* groups, and its free decor is a poster.
 
+use crate::modaddr::vise;
 use std::sync::Mutex;
 
 use larp_hle::settings::shop as menu;
@@ -44,7 +45,7 @@ fn class_of(home: u32) -> Class {
     match home {
         0x3bbf_01dd | 0x16aa_abe0 | 0x85e7_36e9 | crate::shopentry::MOTOR_LODGE | crate::shopentry::CUBA_UPSTAIRS => Class::Budget,
         0x2bfc_1c7d | 0x242f_09fb | 0x398a_64a7 | crate::shopentry::VICE_SEVEN_CONDO
-        | crate::shopentry::BELVILLE | crate::shopentry::EAST_GRACE => Class::Mid,
+        | crate::shopentry::BELVILLE | crate::shopentry::EAST_GRACE | crate::shopentry::TALLALOKO_BUNGALOW => Class::Mid,
         0xcb30_8c9e | crate::shopentry::STAR_POINT => Class::Upper,
         _ => Class::Luxury,
     }
@@ -360,7 +361,7 @@ pub(crate) fn ask(key: u32) {
 }
 
 /// INVENTORY_ID_FROM_PED (ped 2 cells) -> the player's inventory.
-const INVENTORY_ID_FROM_PED: crate::modaddr::Addr = crate::modaddr::Addr(0x3e8_a2d0);
+const INVENTORY_ID_FROM_PED: crate::modaddr::Addr = vise::INVENTORY::_INVENTORY_GET_INVENTORY_ID_FROM_PED;
 
 /// Starts an asked purchase and settles a finished one (the shop's hook, on
 /// a script thread; `original` is PLAYER_PED_ID's handler as it was).
@@ -512,7 +513,8 @@ mod tests {
         assert_eq!(pack_in(0x16aa_abe0, "staff").unwrap().name, "Room service");
         assert_eq!(price(0x16aa_abe0, pack_in(0x16aa_abe0, "staff").unwrap()), 5_000);
         for (home, fee) in [(crate::shopentry::MOTOR_LODGE, 5_000), (crate::shopentry::EAST_GRACE, 20_000), (crate::shopentry::SKY_LOFT, 40_000),
-            (crate::shopentry::STAR_POINT, 30_000), (crate::shopentry::CUBA_UPSTAIRS, 20_000)] {
+            (crate::shopentry::STAR_POINT, 30_000), (crate::shopentry::CUBA_UPSTAIRS, 20_000),
+            (crate::shopentry::STARFISH_MANSION, 40_000), (crate::shopentry::TALLALOKO_BUNGALOW, 20_000)] {
             assert_eq!(price(home, pack_in(home, "staff").unwrap()), fee);
         }
         assert_eq!(price(0x2bfc_1c7d, pack_in(0x2bfc_1c7d, "staff").unwrap()), 20_000);

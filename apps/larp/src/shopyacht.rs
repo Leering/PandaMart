@@ -16,7 +16,7 @@
 //! yacht of a model he owns whose driver's seat he is in.
 
 use super::{Rooms, call, mm3, place, read, token_of, u64_at, unplace, with_program, TASK_PIN, TASK_UNPIN};
-use crate::modaddr::Addr;
+use crate::modaddr::{Addr, internal, vise};
 use larp_hle::settings::shop as menu;
 use std::sync::Mutex;
 
@@ -25,44 +25,44 @@ use crate::shopmoney::{Ask, money};
 #[path = "shopwater.rs"]
 pub(crate) mod water;
 
-const GET_COORDS: Addr = Addr(0x3c0_9d00);
+const GET_COORDS: Addr = vise::ENTITY::GET_ENTITY_COORDS;
 /// GET_ENTITY_HEADING (entity 2): radians, 0 north, counter-clockwise.
-const GET_HEADING: Addr = Addr(0x3c0_9ed0);
-const SET_COORDS: Addr = Addr(0x3c1_3760);
-const SET_HEADING: Addr = Addr(0x3c1_3b80);
+pub(super) const GET_HEADING: Addr = vise::ENTITY::GET_ENTITY_HEADING;
+const SET_COORDS: Addr = vise::ENTITY::SET_ENTITY_COORDS;
+const SET_HEADING: Addr = vise::ENTITY::SET_ENTITY_HEADING;
 /// SET_ENTITY_ROTATION (entity 2, rotation 2 (x|y, z; radians), order,
 /// bool): SET_ENTITY_HEADING does not turn a vehicle (shopphotos.rs, run 251).
-const SET_ROTATION: Addr = Addr(0x3c1_4d00);
-const DOES_EXIST: Addr = Addr(0x3c0_7510);
-const IN_WATER: Addr = Addr(0x3c0_e0a0);
-const REQUEST_COLLISION: Addr = Addr(0x446_9e80);
-const CREATE_PED: Addr = Addr(0x4bc_8dc0);
-const DELETE_PED: Addr = Addr(0x4bc_9280);
+const SET_ROTATION: Addr = vise::ENTITY::SET_ENTITY_ROTATION;
+const DOES_EXIST: Addr = vise::ENTITY::DOES_ENTITY_EXIST;
+const IN_WATER: Addr = vise::ENTITY::IS_ENTITY_IN_WATER;
+const REQUEST_COLLISION: Addr = vise::STREAMING::REQUEST_COLLISION_AT_COORD;
+const CREATE_PED: Addr = vise::PED::_CREATE_PED_OUTFIT;
+pub(super) const DELETE_PED: Addr = vise::PED::DELETE_PED;
 /// ATTACH_ENTITY_TO_ENTITY (entity 2, entity 2, bone, offset 2, rotation 2,
 /// four flags (unused, soft pinning, collision, is a ped), rotation order).
-const ATTACH: Addr = Addr(0x3c0_5b90);
-const IS_ATTACHED: Addr = Addr(0x3c0_dc90);
-const BLOCK_EVENTS: Addr = Addr(0x4bd_5cb0);
-const KEEP_TASK: Addr = Addr(0x4bd_95e0);
-const FLEE_ATTRIBUTES: Addr = Addr(0x4bd_8d60);
-const SCENARIO_IN_PLACE: Addr = Addr(0x44c_85f0);
-const STAND_STILL: Addr = Addr(0x44c_84e0);
-const SET_MISSION_ENTITY: Addr = Addr(0x3c1_2f00);
-const INVINCIBLE: Addr = Addr(0x3c1_4370);
+pub(super) const ATTACH: Addr = vise::ENTITY::ATTACH_ENTITY_TO_ENTITY;
+pub(super) const IS_ATTACHED: Addr = vise::ENTITY::IS_ENTITY_ATTACHED;
+const BLOCK_EVENTS: Addr = vise::PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS;
+const KEEP_TASK: Addr = vise::PED::SET_PED_KEEP_TASK;
+const FLEE_ATTRIBUTES: Addr = vise::PED::SET_PED_FLEE_ATTRIBUTES;
+const SCENARIO_IN_PLACE: Addr = vise::TASK::TASK_START_SCENARIO_IN_PLACE_HASH;
+const STAND_STILL: Addr = vise::TASK::TASK_STAND_STILL;
+const SET_MISSION_ENTITY: Addr = vise::ENTITY::SET_ENTITY_AS_MISSION_ENTITY;
+const INVINCIBLE: Addr = vise::ENTITY::SET_ENTITY_INVINCIBLE;
 /// GET_PED_IN_VEHICLE_SEAT (vehicle 2, seat; -1 the driver) -> ped 2.
-const PED_IN_SEAT: Addr = Addr(0x4a8_5110);
-const SET_BOAT_ANCHOR: Addr = Addr(0x4a8_e620);
-const IS_PED_ON_FOOT: Addr = Addr(0x4bd_1280);
+const PED_IN_SEAT: Addr = vise::VEHICLE::GET_PED_IN_VEHICLE_SEAT;
+const SET_BOAT_ANCHOR: Addr = vise::VEHICLE::SET_BOAT_ANCHOR;
+const IS_PED_ON_FOOT: Addr = vise::PED::IS_PED_ON_FOOT;
 /// SET_ENTITY_AS_MISSION_ENTITY (entity 2, bool, bool).
-const SET_ENTITY_AS_MISSION_ENTITY: Addr = Addr(0x3c1_2f00);
+const SET_ENTITY_AS_MISSION_ENTITY: Addr = vise::ENTITY::SET_ENTITY_AS_MISSION_ENTITY;
 /// GET_ENTITY_ROTATION (entity 2, order) -> pitch, roll, yaw in degrees;
 /// GET_ENTITY_UPRIGHT_VALUE (entity 2) -> 1 level.
-const GET_ROTATION: Addr = Addr(0x3c0_a7b0);
+const GET_ROTATION: Addr = vise::ENTITY::GET_ENTITY_ROTATION;
 /// GET_ENTITY_SPEED (entity 2) -> m/s.
-const SPEED: Addr = Addr(0x3c0_a900);
-const UPRIGHT: Addr = Addr(0x3c0_aa40);
+const SPEED: Addr = vise::ENTITY::GET_ENTITY_SPEED;
+const UPRIGHT: Addr = vise::ENTITY::GET_ENTITY_UPRIGHT_VALUE;
 /// The title's entity -> script handle (entity*, out 16 bytes, 2 = make one).
-const ENTITY_HANDLE: Addr = Addr(0x2a_6520);
+const ENTITY_HANDLE: Addr = internal::ENTITY_HANDLE;
 /// "System.Threading.Tasks.Task`1<RSGS.Core.Ped>".
 const PED_TASK: u64 = 0x50c4_00f3_3d4a_0d55;
 
@@ -481,7 +481,7 @@ pub(crate) fn ask(key: u32) {
     menu::status_args("Paying {0} for the {1} on your {2}.", &[&money(i64::from(price_of(item))), &name_of(item), &yacht.name]);
 }
 
-const INVENTORY_ID_FROM_PED: Addr = Addr(0x3e8_a2d0);
+const INVENTORY_ID_FROM_PED: Addr = vise::INVENTORY::_INVENTORY_GET_INVENTORY_ID_FROM_PED;
 
 /// Starts an asked purchase and settles a paid one (the shop's hook, a
 /// script thread; `original` is PLAYER_PED_ID's handler as it was).
@@ -608,6 +608,13 @@ pub(crate) fn his_yacht() -> Option<[u64; 2]> {
     WORLD.lock().unwrap_or_else(|e| e.into_inner()).his.map(|h| h.0)
 }
 
+/// Anchor a party to the delivered yacht, even with another of the same
+/// model nearby. Release the world lock before reading the deed.
+pub(crate) fn party_yacht(key: u32) -> Option<[u64; 2]> {
+    let (boat, index) = WORLD.lock().unwrap_or_else(|e| e.into_inner()).his?;
+    (YACHTS.get(index)?.key == key && owned(index)).then_some(boat)
+}
+
 /// joaat, the hash of scenario names (as script_hashes.tsv lists them).
 fn joaat(text: &str) -> u32 {
     let mut h: u32 = 0;
@@ -630,9 +637,20 @@ fn flat(a: [f32; 3], b: [f32; 3]) -> f32 {
 }
 
 /// A point of the yacht's frame (forward, right, up) in the world.
-fn on_boat(o: [f32; 3], h: f32, p: [f32; 3]) -> [f32; 3] {
+pub(super) fn on_boat(o: [f32; 3], h: f32, p: [f32; 3]) -> [f32; 3] {
     let (fw, rt) = ([-h.sin(), h.cos()], [h.cos(), h.sin()]);
     [o[0] + fw[0] * p[0] + rt[0] * p[1], o[1] + fw[1] * p[0] + rt[1] * p[1], o[2] + p[2]]
+}
+
+/// A stationary member of the crew or a guest at a hosted event.
+/// The maker has already verified this person's handle and model.
+pub(super) unsafe fn secure(image: usize, e: [u64; 2]) {
+    unsafe {
+        call(image + BLOCK_EVENTS, &[e[0], e[1], 1]);
+        call(image + KEEP_TASK, &[e[0], e[1], 1]);
+        call(image + FLEE_ATTRIBUTES, &[e[0], e[1], 0, 0]);
+        call(image + INVINCIBLE, &[e[0], e[1], 1]);
+    }
 }
 
 /// On the maker thread, with the world begun (shoprooms' step).
@@ -664,22 +682,22 @@ pub(super) unsafe fn tick(image: usize, me: [u64; 2], s: &mut Rooms, now: u64) {
 
 /// TASK_WARP_PED_INTO_VEHICLE (ped 2, vehicle 2, seat), as shopstretch.rs
 /// (tests only).
-const INTO_VEHICLE: Addr = Addr(0x4bf_8ea0);
+const INTO_VEHICLE: Addr = vise::PED::SET_PED_INTO_VEHICLE;
 /// IS_ENTITY_A_MISSION_ENTITY (entity 2) -> bool.
-const IS_MISSION_ENTITY: Addr = Addr(0x3c0_d820);
+const IS_MISSION_ENTITY: Addr = vise::ENTITY::IS_ENTITY_A_MISSION_ENTITY;
 /// GET_ENTITY_POPULATION_TYPE (entity 2) -> type.
-const POPULATION_TYPE: Addr = Addr(0x3c0_a5a0);
+const POPULATION_TYPE: Addr = vise::ENTITY::GET_ENTITY_POPULATION_TYPE;
 /// GET_ENTITY_SCRIPT (entity 2) -> the owning script's hash (0: none).
-const ENTITY_SCRIPT: Addr = Addr(0x3c0_a820);
+const ENTITY_SCRIPT: Addr = vise::ENTITY::GET_ENTITY_SCRIPT;
 /// CLEAR_PED_TASKS_IMMEDIATELY (ped 2, 0, 0) (as shopcruise.rs): out of a
 /// vehicle at once.
-const CLEAR_NOW: Addr = Addr(0x44b_d5c0);
+const CLEAR_NOW: Addr = vise::TASK::CLEAR_PED_TASKS_IMMEDIATELY;
 /// IS_PED_IN_ANY_VEHICLE (ped 2, at all, 0, 0) -> bool (as shopguards.rs).
-const IN_ANY_VEHICLE: Addr = Addr(0x4bf_5e90);
+const IN_ANY_VEHICLE: Addr = vise::PED::IS_PED_IN_ANY_VEHICLE;
 /// SET_VEHICLE_FORWARD_SPEED (vehicle 2, speed, 0) (as shopcruise.rs).
-const FORWARD_SPEED: Addr = Addr(0x4a9_33c0);
+const FORWARD_SPEED: Addr = vise::VEHICLE::SET_VEHICLE_FORWARD_SPEED;
 /// SET_VEHICLE_ENGINE_ON (vehicle 2, on, instantly, disable auto start).
-const ENGINE_ON: Addr = Addr(0x4a9_3160);
+const ENGINE_ON: Addr = vise::VEHICLE::SET_VEHICLE_ENGINE_ON;
 
 /// Test switches (all `<step>@<world s>|...`, off unless set):
 /// - `LARP_YACHT_CREW=<model>:<role>`: a role (0 deckhand, 1 bartender, 2
@@ -1118,10 +1136,7 @@ unsafe fn crew(image: usize, pos: [f32; 3], maker: super::Maker, w: &mut World, 
             let off = place([sp[1], sp[0], up]);
             let rot = place([0.0, 0.0, sp[3]]);
             call(image + ATTACH, &[e[0], e[1], v[0], v[1], 0, off[0], off[1], rot[0], rot[1], 0, 0, 0, 1, 2]);
-            call(image + BLOCK_EVENTS, &[e[0], e[1], 1]);
-            call(image + KEEP_TASK, &[e[0], e[1], 1]);
-            call(image + FLEE_ATTRIBUTES, &[e[0], e[1], 0, 0]);
-            call(image + INVINCIBLE, &[e[0], e[1], 1]);
+            secure(image, e);
             // No scenario: a ped attached while it plays one stays where it
             // stood when the yacht moves off (run 653, frame 8949: "dps_stand").
             // LARP_YACHT_CREW_TASK=stand|scen (tests) gives one anyway.
@@ -1247,7 +1262,8 @@ unsafe fn drink(image: usize, me: [u64; 2], pos: [f32; 3], w: &mut World, now: u
         }
         let bar = w.crew.iter().find(|m| m.role == BARTENDER && m.entity != [0; 2]).map(|m| unplace(&call(image + GET_COORDS, &[m.entity[0], m.entity[1], 1])));
         // (The deck rocks: 2.5 m up or down still counts as beside him.)
-        let d = bar.filter(|b| (b[2] - pos[2]).abs() < 2.5).map(|b| flat(b, pos)).filter(|d| *d < DRINK_NEAR);
+        let d = bar.filter(|b| (b[2] - pos[2]).abs() < 2.5).map(|b| flat(b, pos)).filter(|d| *d < DRINK_NEAR)
+            .or_else(|| super::social::bar_distance(image, pos, DRINK_NEAR));
         match (d, super::cruise::line(pos)) {
             (Some(d), _) => {
                 crate::shopprompt::offer(Source::Yacht, Some((d, "Hold Y   Have a drink".to_owned())));

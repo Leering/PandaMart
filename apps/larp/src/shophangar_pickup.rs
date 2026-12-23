@@ -2,7 +2,7 @@
 //! create a vehicle. A pickup never transfers or clears an existing vehicle.
 
 use super::{HEADING, PAD, contains};
-use crate::modaddr::Addr;
+use crate::modaddr::{Addr, vise};
 use crate::shop::registration::Tracker;
 use crate::{modsave, shoprooms as rooms, shopvalet};
 use larp_hle::settings::shop as menu;
@@ -11,20 +11,20 @@ use std::sync::Mutex;
 
 type Entity = [u64; 2];
 type Pos = [f32; 3];
-const REQUEST_MODEL: Addr = Addr(0x446_1060);
-const MODEL_LOADED: Addr = Addr(0x446_95e0);
-const MODEL_RELEASE: Addr = Addr(0x446_0770);
-const CREATE_VEHICLE: Addr = Addr(0x4a8_0260);
-const VEHICLE_RELEASE: Addr = Addr(0x3c1_3060);
-const ON_GROUND: Addr = Addr(0x4a9_4020);
-const SEAT_FREE: Addr = Addr(0x4a8_a720);
-const PASSENGERS: Addr = Addr(0x4a8_4370);
-const ON_FOOT: Addr = Addr(0x4bd_1280);
-const DEAD: Addr = Addr(0x4bd_0030);
-const CUTSCENE: Addr = Addr(0x4bf_56c0);
-const SWITCHING: Addr = Addr(0x445_fe00);
-const GROUND_Z: Addr = Addr(0x3e8_5910);
-const WATER_HEIGHT: Addr = Addr(0x4a8_79a0);
+const REQUEST_MODEL: Addr = vise::STREAMING::REQUEST_MODEL;
+const MODEL_LOADED: Addr = vise::STREAMING::HAS_MODEL_LOADED;
+const MODEL_RELEASE: Addr = vise::STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED;
+const CREATE_VEHICLE: Addr = vise::VEHICLE::_CREATE_VEHICLE_FROM_SETUP_ASYNC;
+const VEHICLE_RELEASE: Addr = vise::ENTITY::SET_VEHICLE_AS_NO_LONGER_NEEDED;
+const ON_GROUND: Addr = vise::VEHICLE::SET_VEHICLE_ON_GROUND_PROPERLY;
+const SEAT_FREE: Addr = vise::VEHICLE::IS_VEHICLE_SEAT_FREE;
+const PASSENGERS: Addr = vise::VEHICLE::GET_VEHICLE_MAX_NUMBER_OF_PASSENGERS;
+const ON_FOOT: Addr = vise::PED::IS_PED_ON_FOOT;
+const DEAD: Addr = vise::PED::IS_PED_DEAD_OR_DYING;
+const CUTSCENE: Addr = vise::ANIMSCENE::_IS_CUTSCENE_PLAYING;
+const SWITCHING: Addr = vise::STREAMING::IS_PLAYER_SWITCH_IN_PROGRESS;
+const GROUND_Z: Addr = vise::MISC::GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD;
+const WATER_HEIGHT: Addr = vise::WATER::GET_WATER_HEIGHT;
 
 const UNAVAILABLE: &str = "Aircraft pickup is unavailable. Try again later.";
 const BLOCKED: &str = "The aircraft pad is blocked. Try again when it is clear.";
@@ -155,7 +155,7 @@ fn nearby([x, y, z]: Pos) -> bool {
 // bystanders. A missing census is never evidence that the apron is free.
 fn occupied(image: usize, site: Pos, radius: f32) -> Option<bool> {
     for owner in [rooms::PED_POOL, rooms::VEHICLE_POOL_OWNER] {
-        let pool = rooms::pool_from(owner.0, rooms::read_u64(image + owner)? as usize)?;
+        let pool = rooms::pool_from(owner.key(), rooms::read_u64(image + owner)? as usize)?;
         let flags = rooms::read(pool.flags, pool.capacity * 4)?;
         for i in 0..pool.capacity {
             if rooms::u32_at(&flags, i * 4) & pool.mask != pool.mask {

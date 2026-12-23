@@ -28,18 +28,18 @@
 //! anything is hooked; a mismatch leaves the prototype off. It writes the
 //! title's script heap: a test switch only until a run proves it.
 
-use crate::modaddr::Addr;
+use crate::modaddr::{Addr, internal, vise};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
-pub(crate) const CLEARED: Addr = Addr(0x44c_c860);
-pub(crate) const CREATE_TEXT: Addr = Addr(0x375_89b0);
-const NEW: Addr = Addr(0x7c_d470);
-const ARRAY_STORE: Addr = Addr(0x3df_dbb0);
-const FIELD_NOTIFY: Addr = Addr(0x151_7f10);
-const APPENDED_NOTIFY: Addr = Addr(0x44d_1310);
-const LOCK: Addr = Addr(0x4b40);
-const UNLOCK: Addr = Addr(0x4d9_dab0);
-const LOCK_OBJECT: Addr = Addr(0xaad_44e0);
+pub(crate) const CLEARED: Addr = vise::UIEVENTS::_EVENTS_UI_NOTIFY_ARRAY_CLEARED;
+pub(crate) const CREATE_TEXT: Addr = vise::HUD::_CREATE_LOCALIZED_TEXT;
+const NEW: Addr = internal::SCRIPT_NEW;
+const ARRAY_STORE: Addr = internal::ARRAY_STORE;
+const FIELD_NOTIFY: Addr = internal::FIELD_NOTIFY;
+const APPENDED_NOTIFY: Addr = internal::APPENDED_NOTIFY;
+const LOCK: Addr = internal::LOCK;
+const UNLOCK: Addr = internal::UNLOCK;
+const LOCK_OBJECT: Addr = internal::COMMAND_LOCK;
 
 /// First bytes of each function (VISE's table, `phone_symbols`).
 const PROLOGUES: [(Addr, &[u8]); 8] = [
@@ -138,15 +138,41 @@ pub(crate) fn install(image: usize) {
     install_direct(image);
 }
 
+/// The functions that do not start as this build's do. The lock is only
+/// called, so it may start with another module's hook; the first two are
+/// detoured here, and the rest tell the build.
+fn differing(image: usize, shared: bool) -> Vec<String> {
+    PROLOGUES
+        .iter()
+        .skip(if shared { 2 } else { 0 })
+        .filter(|(rva, bytes)| !if *rva == LOCK { crate::titlecode::callable(image, *rva, bytes) } else { crate::titlecode::original(image + *rva, bytes) })
+        .map(|(rva, _)| format!("{rva:#x}"))
+        .collect()
+}
+
+#[cfg(windows)]
+#[test]
+fn a_hook_is_taken_on_the_lock_and_refused_on_every_other_function() {
+    use crate::titlecode::fake::{Memory, hook};
+    let t = Memory::title();
+    for (rva, bytes) in PROLOGUES {
+        t.put(rva.key(), bytes);
+    }
+    assert!(differing(t.0, false).is_empty());
+    for (i, (rva, bytes)) in PROLOGUES.into_iter().enumerate() {
+        t.hook(rva.key(), bytes, 5, hook as *const () as usize);
+        let bad = if rva == LOCK { vec![] } else { vec![format!("{rva:#x}")] };
+        assert_eq!(differing(t.0, false), bad);
+        // In shared mode the two detoured handlers are VISE's and not checked.
+        assert_eq!(differing(t.0, true), if i < 2 { vec![] } else { bad });
+        t.put(rva.key(), bytes);
+    }
+}
+
 /// VISE owns clear and text in shared mode. Check the remaining helpers
 /// used to append the tile, without requiring either handler to be untouched.
 pub(crate) fn prepare(image: usize, shared: bool) -> bool {
-    let bad: Vec<String> = PROLOGUES
-        .iter()
-        .skip(if shared { 2 } else { 0 })
-        .filter(|(rva, bytes)| read::<20>((image + *rva) as u64).is_none_or(|b| &b[..bytes.len()] != *bytes))
-        .map(|(rva, _)| format!("{rva:#x}"))
-        .collect();
+    let bad = differing(image, shared);
     if !bad.is_empty() {
         tracing::warn!("phone grid: off: this build differs at {bad:?}");
         return false;
@@ -444,10 +470,10 @@ unsafe fn append(home: u64) -> Result<u32, String> {
 // core/src/game_ui.cpp, its pause-menu rows). Logged while the phone's home
 // screen shows, to see whether its icons are such widgets.
 
-const SEND: Addr = Addr(0x59_1110);
+const SEND: Addr = internal::WIDGET_SEND;
 const SEND_PROLOGUE: &[u8] = &[0x56, 0x57, 0x48, 0x83, 0xEC, 0x28, 0x48, 0x8B, 0x01, 0x48, 0x89, 0xD6, 0x48, 0x89, 0xCF];
-const FOCUS_GAINED: Addr = Addr(0x631_7300);
-const FOCUS_LOST: Addr = Addr(0x631_7340);
+const FOCUS_GAINED: Addr = internal::FOCUS_GAINED;
+const FOCUS_LOST: Addr = internal::FOCUS_LOST;
 static SEND_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 static FOCUS_SEEN: AtomicU64 = AtomicU64::new(0);
 /// The widget that last gained focus while the home screen showed.

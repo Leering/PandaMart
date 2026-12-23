@@ -1251,3 +1251,23 @@ hide prop_am_fan_03a 3.4 group wardrobe
 prop veg_pot_snakeplant_int_02         -1138.14 204.66 5.51 10 group decor
 prop prop_am_wardrobe_01a              -1139.55 208.47 5.41 190 nosnap group wardrobe
 prop prop_am_weight_bell_01b           -1141.29 206.31 5.51 100 group workout:kettlebell
+
+# Starfish Island Mansion. The gym streams separately upstairs. The existing
+# treadmill and bench gave no prompt on approach. Place the new treadmill
+# parallel to the original and leave the sliding doors and fly machine clear.
+room Starfish_Island_Mansion 576.34 378.08 4.37 30 home 504d4807
+prop prop_am_wardrobe_01a                569.86 387.19 7.77 209 nosnap group wardrobe
+prop veg_pot_snakeplant_int_02           585.46 371.62 3.87 29 group decor
+prop prop_am_weight_bell_01b             590.01 393.27 7.87 209 group workout:kettlebell
+prop prop_am_weight_bell_01d             589.63 393.90 7.87 229 group workout:kettlebell2
+prop prop_am_gym_treadmill_01a           589.87 390.81 7.87 119 group workout:treadmill
+prop prop_am_weight_bench_01a            594.04 395.57 7.87 29 group workout:bench
+prop prop_am_barbell_benchpress_castiron_01a 593.76 396.07 8.73 29 nosnap group workout:bench
+
+# Lake Tallaloko Bungalow. Keep the wardrobe between the twin bed and
+# dresser. The gym faces along the upstairs landing outside the bedroom.
+room Lake_Tallaloko_Bungalow -1953.06 7044.56 44.39 12 home 504d4808
+prop prop_am_wardrobe_01a              -1947.60 7042.23 46.59 197 nosnap group wardrobe
+prop veg_pot_snakeplant_int_02         -1953.27 7046.12 43.89 17 group decor
+prop prop_am_weight_bell_01b           -1949.79 7045.50 46.69 197 group workout:kettlebell
+prop prop_am_gym_treadmill_01a         -1947.15 7046.75 46.69 107 group workout:treadmill

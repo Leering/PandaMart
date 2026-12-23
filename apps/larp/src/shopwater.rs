@@ -2,6 +2,7 @@
 //! driver and spawn. Only a newly deployed, serial-verified personal
 //! watercraft is eligible for one automatic correction. An owner can
 //! explicitly recall an existing boat to their dock. Never move the player.
+use crate::modaddr::vise;
 use super::{Addr, BERTHS, YACHTS, call, flat, on_boat, place, unplace};
 use crate::shopphotos::water;
 use crate::shoprooms::ray;
@@ -9,7 +10,7 @@ use crate::shoprooms::ray;
 type Point = [f32; 3];
 type Handle = [u64; 2];
 type Order = ([u32; 4], u32);
-const PASSENGERS: Addr = Addr(0x4a8_4370);
+const PASSENGERS: Addr = vise::VEHICLE::GET_VEHICLE_MAX_NUMBER_OF_PASSENGERS;
 const DROP_WINDOW: u64 = 30_000;
 
 const BOATS: [(u32, &str); 7] = [

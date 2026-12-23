@@ -13,8 +13,8 @@
 //! Optional guard, ride and bribe photos use the same key convention
 //! in `guards`, `rides` and `bribes`.
 
-use crate::modaddr::Addr;
-use crate::shop::med;
+use crate::modaddr::{Addr, internal, vise};
+use crate::shop::{med, waypoint};
 use crate::shoprooms::hangar;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
@@ -63,6 +63,13 @@ pub(crate) fn aircraft_model(model: u64) -> bool {
 /// Inventory and purchase keys are vehicle specs, not model hashes.
 pub(crate) fn aircraft_spec(key: u32) -> bool {
     crate::shopvalet::vehicle_model(key).is_some_and(aircraft_model)
+}
+
+fn unavailable_hull() -> menu::Live {
+    menu::Live {
+        disabled: true, price: Some("Unavailable".into()), button: Some("Unavailable".into()),
+        lines: vec![crate::shopvalet::NO_SUB.into()], ..Default::default()
+    }
 }
 
 fn aircraft_live(spec: u32, airfield: bool, stored: bool) -> (menu::Live, Option<menu::Live>) {
@@ -200,10 +207,25 @@ fn pictures() -> PathBuf {
     std::env::current_exe().ok().and_then(|e| e.parent().map(|p| p.join("catalog"))).unwrap_or_default()
 }
 
-/// Only use the listing's own key. In particular the two unassigned
-/// pt-*.png garage photos have no proven address-to-key pairing.
+/// Older catalogs photographed these entrances by place name.
+fn legacy_garage_photo(key: u32) -> Option<&'static str> {
+    match key {
+        crate::shopentry::DIABLO_GARAGE => Some("pt-diablo-roofing.png"),
+        crate::shopentry::PEGASSI_GARAGE => Some("pt-pegassi-residences-garage.png"),
+        _ => None,
+    }
+}
+
 fn photo(dir: &Path, folder: &str, key: u32, strict: bool) -> Option<PathBuf> {
     let path = dir.join(folder).join(format!("{key:08x}.png"));
+    if folder == "buildings" {
+        if let Some(file) = legacy_garage_photo(key) {
+            let legacy = dir.join(folder).join(file);
+            if !path.is_file() && legacy.is_file() {
+                return Some(legacy);
+            }
+        }
+    }
     (strict || path.is_file()).then_some(path)
 }
 
@@ -247,7 +269,11 @@ fn listing_photo(dir: &Path, folder: &str, key: u32, parent: Option<u32>, strict
 fn exact_photo_keys_and_subpage_fallbacks() {
     let dir = Path::new("absent-test-catalog");
     let expected = |key, parent| listing_photo(dir, "buildings", key, parent, true);
-    for key in [0x1d28_5cdb, 0x3bb3_ec12, crate::shoprooms::lot::LOT] {
+    use crate::shopentry::{DIABLO_GARAGE, PEGASSI_GARAGE, PERSISTENCE_GARAGE};
+    assert_eq!(legacy_garage_photo(DIABLO_GARAGE), Some("pt-diablo-roofing.png"));
+    assert_eq!(legacy_garage_photo(PEGASSI_GARAGE), Some("pt-pegassi-residences-garage.png"));
+    assert_eq!(legacy_garage_photo(PERSISTENCE_GARAGE), None);
+    for key in [DIABLO_GARAGE, PEGASSI_GARAGE, PERSISTENCE_GARAGE, crate::shoprooms::lot::LOT] {
         assert_eq!(expected(key, None), Some(dir.join("buildings").join(format!("{key:08x}.png"))));
         assert_eq!(listing_photo(dir, "buildings", key, None, false), None);
     }
@@ -270,6 +296,13 @@ pub(crate) fn install() {
     // default Buy button, including on actions with no vehicle selected.
     let mut initial = Vec::new();
     for e in menu::catalog() {
+        if e.key == crate::shopvalet::SUBMERSIBLE {
+            initial.push((e.key, unavailable_hull()));
+        }
+        if let Some(d) = crate::shopconcierge::detail(e.key) {
+            details.push((13, d));
+            continue;
+        }
         if e.key == med::KEY {
             initial.push((e.key, med::live()));
             details.push((15, Detail {
@@ -316,6 +349,14 @@ pub(crate) fn install() {
             }));
             continue;
         }
+        if e.key == waypoint::DESIGN_OFFICE {
+            details.push((17, Detail {
+                key: e.key, group: "Design office".into(), icon: ' ',
+                about: "Close your phone and walk into the Vice Seven lobby. At the scale model, hold Y to draw a floor plan. On VODKA, use the Enter Vehicle key (F by default).".into(),
+                picture: None, picture2: None, parent: None, name: Some(e.name.clone()),
+            }));
+            continue;
+        }
         if let Some((about, model)) = crate::shoprooms::rides::detail(e.key) {
             let picture = photo(&dir, "rides", e.key, false).or_else(|| {
                 include_str!("vehicles.tsv").lines().filter_map(|line| line.split_once('\t')).find(|(_, name)| name.trim().eq_ignore_ascii_case(model))
@@ -326,6 +367,7 @@ pub(crate) fn install() {
             continue;
         }
         let mut parent = None;
+        let numbered = crate::shopnames::numbered_garage(e.key);
         let (group, about, folder) = if crate::shopempire::is_ours(e.key) {
             // List the summary and operations, with supplies and upgrades on each page.
             let (summary, op) = (e.key & 0xfff0 == 0xfff0, (e.key >> 4 & 0xfff) as usize);
@@ -371,6 +413,8 @@ pub(crate) fn install() {
         } else if let Some((_, about)) = crate::shoprooms::bribes::detail(e.key) {
             // Bribes: clear the wanted level, the police look away (shopbribes.rs).
             (12, about, "bribes")
+        } else if e.key == crate::shoprooms::gallery::KEY {
+            (6, crate::shoprooms::gallery::ABOUT.into(), "buildings")
         } else if e.key == hangar::AIRFIELD {
             initial.push((e.key, menu::Live { disabled: true, price: Some("Loading".into()), ..Default::default() }));
             (6, "Store one of each eligible plane or helicopter. Request free pickup on foot at the Northern Airfield marker. Includes runway access at Vice City Airport.".into(), "buildings")
@@ -423,10 +467,17 @@ pub(crate) fn install() {
             (7, "A waterfront home on the west coast. Hold Y at the front doors to go inside.".to_owned(), "buildings")
         } else if e.key == crate::shopentry::CUBA_UPSTAIRS {
             (7, "Take the courtyard stairs to the south apartment. Hold Y at the upstairs door to enter.".to_owned(), "buildings")
+        } else if e.key == crate::shopentry::STARFISH_MANSION {
+            (7, "Hold Y at the driveway gate or the front door. Customize your mansion with a full gym, hire a housekeeper or choose an exotic pet under Pets.".to_owned(), "buildings")
+        } else if e.key == crate::shopentry::TALLALOKO_BUNGALOW {
+            (7, "Hold Y at the double doors on the porch. Make this your main home or keep it for weekends. Cats and dogs welcome.".to_owned(), "buildings")
         } else if e.key == crate::shopentry::SKY_LOFT {
             (7, "An upper-floor lounge converted into a home. Hold Y at the street pickup west of the tower to go up.".to_owned(), "buildings")
         } else if homes.iter().any(|h| h.0 == e.key) {
             (7, "A home with its own map blip. Hold Y at its door to go in.".to_owned(), "buildings")
+        } else if let Some((_, number)) = numbered {
+            let entry = if e.key == crate::shopentry::PEGASSI_GARAGE { "the west ramp" } else { "the garage door" };
+            (6, format!("Garage ({number}). Set a waypoint, then walk to {entry} and hold Y to enter."), "buildings")
         } else if crate::shop::HOUSES.contains(&e.key) {
             (6, "A garage with its own map blip and roller door. Vehicles you buy park in your garages.".to_owned(), "buildings")
         } else if let Some(y) = crate::shoprooms::yacht::yacht_of(e.key) {
@@ -450,8 +501,10 @@ pub(crate) fn install() {
         };
         let picture = listing_photo(&dir, folder, e.key, parent, strict);
         // The names without the panel's prefixes and prices.
-        let name = if e.key == hangar::AIRFIELD || e.key == menu::PANDAMART {
+        let name = if matches!(e.key, hangar::AIRFIELD | crate::shoprooms::gallery::KEY | menu::PANDAMART) {
             Some(e.name.clone())
+        } else if let Some((name, _)) = numbered {
+            Some(name.to_owned())
         } else if crate::shopempire::is_ours(e.key) {
             let op = (e.key >> 4 & 0xfff) as usize;
             Some(if e.key & 0xfff0 == 0xfff0 { "Summary".to_owned() } else { crate::shopempire::OPS.get(op).map_or_else(String::new, |o| o.name.to_owned()) })
@@ -462,7 +515,7 @@ pub(crate) fn install() {
         };
         // The broker's line first (shopvoice.rs), the item's own text after it.
         let about = match crate::shopvoice::pitch(e.key, group, name.as_deref().unwrap_or(&e.name)) {
-            Some(line) if !matches!(group, 4 | 5) && e.key != hangar::AIRFIELD => format!("{line} {about}"),
+            Some(line) if !matches!(group, 4 | 5) && !matches!(e.key, hangar::AIRFIELD | crate::shoprooms::gallery::KEY) => format!("{line} {about}"),
             _ => about,
         };
         let picture2 = if folder == "buildings" && parent.is_none() && !empire_summary(e.key) {
@@ -474,8 +527,8 @@ pub(crate) fn install() {
     }
     // Append navigation after existing actions so purchase and management
     // buttons keep their order, including the lot's parked vehicle browser.
-    crate::shop::waypoint::install(&mut details);
-    crate::shop::waypoint::live(&mut initial);
+    waypoint::install(&mut details);
+    waypoint::live(&mut initial);
     // In the groups' order (the app lists groups in the order of their
     // first detail).
     details.sort_by_key(|(g, _)| *g);
@@ -488,6 +541,7 @@ pub(crate) fn install() {
     initial.extend(manager);
     let (pets, pet_hidden) = crate::shoppets::live();
     initial.extend(pets);
+    initial.extend(crate::shopconcierge::loading());
     menu::set_hidden_part("pets", pet_hidden);
     menu::set_hidden_part("vehicle_manager", hidden);
     menu::set_live(initial, menu::money_now());
@@ -583,7 +637,7 @@ pub(crate) fn tick(image: usize, handler: usize) {
         return;
     }
     NEXT_MS.store(now + 3000, Ordering::Relaxed);
-    let Some(base) = read(image + Addr(0xabb_9aa8), 8).map(|b| u64_at(&b, 0) as usize).filter(|&b| b != 0) else { return };
+    let Some(base) = read(image + internal::ITEM_DB, 8).map(|b| u64_at(&b, 0) as usize).filter(|&b| b != 0) else { return };
     let Some(head) = read(base + 0x30, 0x10) else { return };
     let (table, count) = (u64_at(&head, 0) as usize, (u32_at(&head, 8) & 0xffff) as usize);
     let Some(rows) = read(table, count * 0x28) else { return };
@@ -596,6 +650,8 @@ pub(crate) fn tick(image: usize, handler: usize) {
     for e in menu::catalog() {
         if crate::shop::garage_ui::is_ours(e.key)
             || crate::shopvalet::vehicle_key(e.key).is_some() || crate::shoprooms::rides::is_ours(e.key)
+            || crate::shopconcierge::is_ours(e.key)
+            || e.key == waypoint::DESIGN_OFFICE
             || e.key == crate::shoprooms::dealer::KEY {
             continue;
         }
@@ -719,7 +775,9 @@ fn phone_drive_holds_only_explicit_directions() {
 /// holdright, holdleft, holdup and holddown hold one direction for 900 ms. Steps,
 /// comma separated: `w<s>` wait until that long after the world began;
 /// `open` the phone opened into My Vehicles (tried again until the
-/// vehicle app's rows are built, at most six times); `Y`, `A`, `B`, `UP`,
+/// vehicle app's rows are built, at most six times); `out:<n>` UP at most n
+/// times, 2 s apart and never while a call rings, until the home screen shows,
+/// or else the drive ends; `Y`, `A`, `B`, `UP`,
 /// `DOWN`, `LEFT`, `RIGHT` a press (`DOWN*9` nine); `find:<text>` DOWN
 /// until the phone app's row holds the text; `shot:<name>` a frame saved
 /// as `ph-<name>.png`; `wait:<s>`.
@@ -845,6 +903,30 @@ pub(crate) fn drive() {
                 }
                 continue;
             }
+            if let Some(most) = step.strip_prefix("out:").and_then(|s| s.parse::<u32>().ok()) {
+                // With the HUD asleep the first press only wakes it (run
+                // homescout-20261222-185111-799).
+                let home = || menu::screen() == menu::Screen::Home;
+                let mut presses = 0;
+                while !home() && presses < most {
+                    if crate::shopphonepage::test_call_age().is_some() {
+                        sleep(0.25);
+                        continue;
+                    }
+                    presses += 1;
+                    tracing::info!("phone drive: UP {presses} of {most} ({:?})", menu::screen());
+                    press("UP");
+                    for _ in 0..7 {
+                        sleep(if home() { 0.0 } else { 0.25 });
+                    }
+                }
+                if !home() {
+                    tracing::warn!("phone drive: no home screen after {presses} presses; stopping");
+                    return;
+                }
+                tracing::info!("phone drive: home screen after {presses} presses");
+                continue;
+            }
             if step == "home" {
                 // The phone opened on its home screen (shopphonepage.rs).
                 let mut home = false;
@@ -939,8 +1021,8 @@ pub(crate) fn drive() {
     }
 }
 
-const INVENTORY_ID_FROM_PED: Addr = Addr(0x3e8_a2d0);
-const COUNT_WITH_ITEMID: Addr = Addr(0x3e8_a820);
+const INVENTORY_ID_FROM_PED: Addr = vise::INVENTORY::_INVENTORY_GET_INVENTORY_ID_FROM_PED;
+const COUNT_WITH_ITEMID: Addr = vise::INVENTORY::_INVENTORY_GET_ITEM_QUANTITY_WITH_ITEMID;
 static LIVE_NEXT_MS: AtomicU64 = AtomicU64::new(0);
 
 /// The rows' live state for the phone app (owned, takings, the empire's
@@ -981,7 +1063,8 @@ fn live_tick(image: usize, handler: usize, now: u64) {
             continue;
         }
         if crate::shop::garage_ui::is_ours(e.key) || crate::shopvalet::vehicle_key(e.key).is_some()
-            || crate::shoprooms::rides::is_ours(e.key) || e.key == crate::shoprooms::dealer::KEY { continue; }
+            || crate::shoprooms::rides::is_ours(e.key) || crate::shopconcierge::is_ours(e.key)
+            || e.key == waypoint::DESIGN_OFFICE || e.key == crate::shoprooms::dealer::KEY { continue; }
         if crate::shoppets::is_ours(e.key) || crate::shopempire::is_ours(e.key) || crate::business::is_business(e.key) || crate::shoppacks::is_ours(e.key) || crate::shoprooms::yacht::is_ours(e.key) {
             continue;
         }
@@ -990,6 +1073,11 @@ fn live_tick(image: usize, handler: usize, now: u64) {
             continue;
         }
         if crate::shopisland::upgrade(e.key).is_some() {
+            continue;
+        }
+        if e.key == crate::shopvalet::SUBMERSIBLE {
+            live.push((e.key, unavailable_hull()));
+            if let Some(k) = crate::shopvalet::action_key(e.key) { valet_hidden.push(k); }
             continue;
         }
         // The deed and aircraft belong to the save, outside the game's road garages.
@@ -1019,7 +1107,9 @@ fn live_tick(image: usize, handler: usize, now: u64) {
         owned.push(e.key);
         let l = if crate::shop::HOUSES.contains(&e.key) || crate::shopentry::is_deed(e.key) {
             let what = if homes.contains(&e.key) { "home" } else { "garage" };
-            let mut lines = vec![format!("This {what} is yours.")];
+            let mut lines = if e.key == crate::shoprooms::gallery::KEY {
+                vec!["Visit your gallery to see your collection.".into()]
+            } else { vec![format!("This {what} is yours.")] };
             // SAFETY: as above.
             if let Some((spots, parked)) = garage_cached(now, e.key, || {
                 if crate::shopentry::is_deed(e.key) { None }
@@ -1055,6 +1145,26 @@ fn live_tick(image: usize, handler: usize, now: u64) {
         |accounts| (accounts.stores, accounts.company),
     );
     live.push((menu::PANDAMART, company));
+    // The cash (a walk of every stack: every 3 s at most, and at once after
+    // the shop's status line changed: a purchase ended).
+    static MONEY_AT: AtomicU64 = AtomicU64::new(0);
+    static MONEY: AtomicU64 = AtomicU64::new(u64::MAX);
+    static STATUS_SEEN: AtomicU64 = AtomicU64::new(0);
+    static BALANCE_SAVE: AtomicU64 = AtomicU64::new(u64::MAX);
+    let save = crate::modsave::generation();
+    let status = menu::status_number();
+    if BALANCE_SAVE.swap(save, Ordering::Relaxed) != save || now >= MONEY_AT.load(Ordering::Relaxed) || STATUS_SEEN.swap(status, Ordering::Relaxed) != status {
+        MONEY_AT.store(now + 3000, Ordering::Relaxed);
+        // SAFETY: as above.
+        let (mine, payable) = unsafe { crate::shopmoney::phone_money(image, inventory) };
+        if MONEY.swap(mine as u64, Ordering::Relaxed) != mine as u64 {
+            tracing::info!("shop phone: money: the player's {} (the save's own stacks {})", money(mine), money(payable));
+        }
+    }
+    let balance = MONEY.load(Ordering::Relaxed) as i64;
+    // SAFETY: on the script thread, as for the inventory read above.
+    let clock = unsafe { crate::shopclock::now(image) };
+    live.extend(crate::shopconcierge::refresh(&clock, balance, &owned, &homes, &stores, view.as_ref()));
     for (key, owned, takings) in stores {
         if owned {
             live.push((
@@ -1071,6 +1181,13 @@ fn live_tick(image: usize, handler: usize, now: u64) {
                     ..Default::default()
                 },
             ));
+        } else if let Some(b) = crate::business::BUSINESSES.iter().find(|b| b.key == key) {
+            let price = crate::shopconcierge::deal(b.price());
+            live.push((key, menu::Live {
+                price: Some(money(i64::from(price))),
+                tag: (price < b.price()).then(|| "Leon's rate".into()),
+                ..Default::default()
+            }));
         }
     }
     if let Some(v) = view {
@@ -1134,20 +1251,6 @@ fn live_tick(image: usize, handler: usize, now: u64) {
             }
         }
     }
-    // The cash (a walk of every stack: every 3 s at most, and at once after
-    // the shop's status line changed: a purchase ended).
-    static MONEY_AT: AtomicU64 = AtomicU64::new(0);
-    static MONEY: AtomicU64 = AtomicU64::new(u64::MAX);
-    static STATUS_SEEN: AtomicU64 = AtomicU64::new(0);
-    let status = menu::status_number();
-    if now >= MONEY_AT.load(Ordering::Relaxed) || STATUS_SEEN.swap(status, Ordering::Relaxed) != status {
-        MONEY_AT.store(now + 3000, Ordering::Relaxed);
-        // SAFETY: as above.
-        let (mine, payable) = unsafe { crate::shopmoney::phone_money(image, inventory) };
-        if MONEY.swap(mine as u64, Ordering::Relaxed) != mine as u64 {
-            tracing::info!("shop phone: money: the player's {} (the save's own stacks {})", money(mine), money(payable));
-        }
-    }
     // The homes' packs: buttons on owned homes' pages, hidden for the rest.
     let (packs, hidden) = crate::shoppacks::live();
     live.extend(packs);
@@ -1189,12 +1292,12 @@ fn live_tick(image: usize, handler: usize, now: u64) {
     menu::set_hidden_part("lot", hidden);
     // The bribes' price for the stars now and the look-away's time left.
     live.extend(crate::shoprooms::bribes::live());
-    crate::shop::waypoint::live(&mut live);
+    waypoint::live(&mut live);
     let payable = MONEY.load(Ordering::Relaxed);
     menu::set_live(live, (payable != u64::MAX).then_some(payable as i64));
 }
 
-const GUID_FROM_ITEMID: Addr = Addr(0x3e8_a200);
+const GUID_FROM_ITEMID: Addr = vise::INVENTORY::INVENTORY_GET_GUID_FROM_ITEMID;
 
 /// An owned property's garage spots and the vehicles parked in them: its
 /// item under the property collection (a mod home: the second one), its

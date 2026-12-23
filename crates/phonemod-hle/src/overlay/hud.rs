@@ -59,6 +59,7 @@ fn drop_picture(s: &Surface, slot: &mut Option<Picture>) {
 /// a panel at the top left. A page the phone itself shows is not drawn here.
 pub fn draw(s: &Surface) {
     let phone = crate::phonelayer::update();
+    screen::set_on_phone(phone);
     if s.width < 64.0 || s.height < 64.0 {
         return;
     }

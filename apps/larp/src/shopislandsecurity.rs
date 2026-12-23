@@ -1,5 +1,6 @@
 //! One local employee per outdoor circuit. They stay on the island and
 //! never occupy a slot in the player's travelling security detail.
+use crate::modaddr::vise;
 use super::{
     DOES_ENTITY_EXIST, GET_ENTITY_COORDS, GET_ENTITY_MODEL, IS_MODEL_IN_CDIMAGE, PropState, RESERVE_FOR_GAME,
     Rooms, SET_ENTITY_AS_MISSION_ENTITY, air, call, dist, guards, lottest, mm3, place, script_pool, staff,
@@ -22,17 +23,49 @@ const PATHS: [[[f32; 2]; 4]; 3] = [
     // after the trees disappear. All four corners hit bare sand in the survey.
     [[-7644., -5625.], [-7638., -5631.], [-7624., -5633.], [-7630., -5621.]],
 ];
-const GO_STRAIGHT: Addr = Addr(0x44c_5be0);
-const BLOCK_EVENTS: Addr = Addr(0x4bd_5cb0);
-const KEEP_TASK: Addr = Addr(0x4bd_95e0);
-const DELETE_PED: Addr = Addr(0x4bc_9280);
-const IS_PLAYER: Addr = Addr(0x4bc_fb50);
-const DEAD: Addr = Addr(0x4bd_0030);
+const GO_STRAIGHT: Addr = vise::TASK::TASK_GO_STRAIGHT_TO_COORD;
+const BLOCK_EVENTS: Addr = vise::PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS;
+const KEEP_TASK: Addr = vise::PED::SET_PED_KEEP_TASK;
+const DELETE_PED: Addr = vise::PED::DELETE_PED;
+const IS_PLAYER: Addr = vise::PED::IS_PED_A_PLAYER;
+const DEAD: Addr = vise::PED::IS_PED_DEAD_OR_DYING;
 
 static TEAM: LazyLock<Mutex<Team>> = LazyLock::new(Mutex::default);
 
 pub(super) fn is_guard(ped: Handle) -> bool {
-    ped != [0; 2] && staff::protected_by(&TEAM, |team| team.members.iter().flatten().any(|m| m.ped == ped))
+    ped != [0; 2] && staff::protected_by(&TEAM, |team| {
+        team.members.iter().flatten().chain(team.relief.iter()).any(|m| m.ped == ped)
+    })
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+enum Shift {
+    #[default]
+    Day,
+    Night,
+}
+
+impl Shift {
+    fn at(hour: i64) -> Self {
+        if (6..18).contains(&hour) { Self::Day } else { Self::Night }
+    }
+
+    // Keep the contractor's equipment. Use another checked uniform on
+    // nights, falling back to the same roster on builds missing a model.
+    fn uniforms(self) -> impl Iterator<Item = &'static str> {
+        let roster = guards::TIERS[CONTRACTOR].models;
+        roster.iter().copied().cycle().skip(usize::from(self == Self::Night)).take(roster.len())
+    }
+}
+
+// Keep the changing of the guard away from the player and camera.
+fn out_of_view(pos: Point, yaw: Option<f32>, at: Point) -> bool {
+    let (dx, dy) = (at[0] - pos[0], at[1] - pos[1]);
+    let distance = dx.hypot(dy);
+    distance > 85. || distance > 12. && yaw.is_some_and(|angle| {
+        let (s, c) = angle.sin_cos();
+        dy * c - dx * s < -0.12 * distance
+    })
 }
 
 // Creation tasks that already started count in the script table. Leave
@@ -59,6 +92,7 @@ unsafe fn circuit(image: usize, slot: usize) -> Option<Circuit> {
 struct Guard {
     ped: Handle,
     model: u64,
+    shift: Shift,
     route: Circuit,
     target: usize,
     reverse: bool,
@@ -142,6 +176,12 @@ struct Request {
 #[derive(Default)]
 struct Team {
     members: [Option<Guard>; COUNT],
+    // A guard who was relieved while the camera turned keeps walking
+    // until safely out of view. No additional relief while one remains.
+    relief: Option<Guard>,
+    shift: Shift,
+    read_clock: u64,
+    next_change: u64,
     pending: Option<Request>,
     generation: u64,
     next: u64,
@@ -149,7 +189,7 @@ struct Team {
 }
 
 impl Team {
-    unsafe fn ask(&mut self, image: usize, rooms: &Rooms, pos: Point, now: u64) -> Option<Request> {
+    unsafe fn ask(&mut self, image: usize, rooms: &Rooms, pos: Point, yaw: Option<f32>, now: u64) -> Option<Request> {
         let maker = rooms.maker?;
         let pool = script_pool(image)?;
         let waiting = rooms
@@ -162,16 +202,26 @@ impl Team {
         }
         // Rotate the first choice so a missing patch of terrain doesn't
         // hold up the other two posts.
-        let slot = (0..PATHS.len())
-            .map(|i| (self.cursor + i) % PATHS.len())
-            .find(|&i| self.members[i].is_none())?;
+        let slots = (0..COUNT).map(|i| (self.cursor + i) % COUNT);
+        let slot = slots.clone().find(|&i| self.members[i].is_none()).or_else(|| {
+            slots.into_iter().find(|&i| self.members[i].as_ref().is_some_and(|g| {
+                g.shift != self.shift && g.route.iter().any(|&at| out_of_view(pos, yaw, at))
+            }))
+        })?;
         self.cursor = (slot + 1) % PATHS.len();
         let route = unsafe { circuit(image, slot) }?;
-        let target = route.iter().position(|&p| dist(pos, p) > 6.)?;
+        let old = self.members[slot].as_ref().map(|g| unsafe {
+            unplace(&call(image + GET_ENTITY_COORDS, &[g.ped[0], g.ped[1], 1]))
+        });
+        let target = route.iter().position(|&p| old.map_or_else(
+            || dist(pos, p) > 6.,
+            |last| out_of_view(pos, yaw, p) && dist(last, p) > 6.,
+        ))?;
         let [x, y, z] = route[target];
-        let [tx, ty, _] = route[(target + 1) % 4];
+        let reverse = self.shift == Shift::Night;
+        let [tx, ty, _] = route[(target + if reverse { 3 } else { 1 }) % 4];
         let heading = (x - tx).atan2(ty - y).to_degrees().rem_euclid(360.);
-        let model = guards::TIERS[CONTRACTOR].models.iter().map(|name| mm3(name)).find(|&m| unsafe {
+        let model = self.shift.uniforms().map(mm3).find(|&m| unsafe {
             call(image + IS_MODEL_IN_CDIMAGE, &[m])[0] & 255 != 0
                 && call(image + guards::IS_MODEL_A_PED, &[m])[0] & 255 != 0
         })?;
@@ -179,9 +229,10 @@ impl Team {
         let guard = Guard {
             ped: [0; 2],
             model,
+            shift: self.shift,
             route,
             target,
-            reverse: false,
+            reverse,
             best: f32::INFINITY,
             retry: 0,
             thread: maker.thread,
@@ -207,15 +258,23 @@ pub(super) unsafe fn tick(image: usize, me: Handle, pos: Point, rooms: &Rooms, n
         return;
     }
     let generation = modsave::generation();
-    let active = team.members.iter().any(Option::is_some) || team.pending.is_some();
+    let active = team.members.iter().any(Option::is_some) || team.pending.is_some() || team.relief.is_some();
     let wanted = dist(pos, shopisland::SITE) < if active { 155. } else { 120. }
         && modsave::ready()
         && shopisland::has(shopisland::SECURITY);
     let reset = !wanted || team.generation != generation;
     team.generation = generation;
     team.next = now + if active || wanted { 350 } else { 1000 };
+    if reset {
+        team.read_clock = 0;
+        team.next_change = 0;
+    }
+    if wanted && now >= team.read_clock {
+        team.shift = Shift::at(unsafe { crate::shopclock::now(image) }.hours);
+        team.read_clock = now + 3_000;
+    }
     if let Some(mut r) = team.pending.take() {
-        r.cancelled |= reset;
+        r.cancelled |= reset || r.guard.shift != team.shift;
         if let Some((ped, status)) = unsafe { lottest::poll(image, r.task, &mut r.holder, r.since, now) } {
             r.guard.ped = ped;
             if matches!(status, 5..=7) && unsafe { r.guard.valid(image, me) } {
@@ -223,11 +282,19 @@ pub(super) unsafe fn tick(image: usize, me: Handle, pos: Point, rooms: &Rooms, n
                     unsafe { remove(image, &mut r.guard.ped) };
                 } else {
                     tracing::info!(
-                        "island security: patrol {} on duty at {:.2?}",
+                        "island security: patrol {} on duty at {:.2?} ({:?} shift, model {:016x})",
                         r.slot + 1,
-                        r.guard.route[r.guard.target]
+                        r.guard.route[r.guard.target],
+                        r.guard.shift,
+                        r.guard.model
                     );
-                    team.members[r.slot] = Some(r.guard);
+                    // Keep the outgoing employee on duty until a valid,
+                    // armed replacement is available. Never drop a post
+                    // because of a model failure or insufficient capacity.
+                    if let Some(old) = team.members[r.slot].replace(r.guard) {
+                        team.relief = Some(old);
+                        team.next_change = now + 6_000;
+                    }
                 }
             }
         } else {
@@ -246,8 +313,27 @@ pub(super) unsafe fn tick(image: usize, me: Handle, pos: Point, rooms: &Rooms, n
             unsafe { g.patrol(image, maker.thread, slot, now) };
         }
     }
-    if wanted && team.pending.is_none() && team.members.iter().any(Option::is_none) {
-        team.pending = unsafe { team.ask(image, rooms, pos, now) };
+    let change = team.members.iter().flatten().any(|g| g.shift != team.shift);
+    let yaw = if wanted && (change || team.relief.is_some()) {
+        unsafe { super::cruise::deck::look(image) }.map(|(_, yaw)| yaw)
+    } else { None };
+    if let Some(mut outgoing) = team.relief.take()
+        && unsafe { outgoing.valid(image, me) }
+    {
+        let [a, b] = outgoing.ped;
+        let at = unsafe { unplace(&call(image + GET_ENTITY_COORDS, &[a, b, 1])) };
+        if reset || out_of_view(pos, yaw, at) || unsafe { call(image + DEAD, &[a, b, 1])[0] & 255 != 0 } {
+            unsafe { remove(image, &mut outgoing.ped) };
+            tracing::info!("island security: {:?} shift guard relieved", outgoing.shift);
+        } else {
+            unsafe { outgoing.patrol(image, maker.thread, COUNT, now) };
+            team.relief = Some(outgoing);
+        }
+    }
+    let vacancy = team.members.iter().any(Option::is_none);
+    if wanted && team.pending.is_none() && (vacancy || (change && team.relief.is_none() && now >= team.next_change)) {
+        if !vacancy { team.next_change = now + 2_000; }
+        team.pending = unsafe { team.ask(image, rooms, pos, yaw, now) };
     }
 }
 
@@ -301,6 +387,7 @@ mod tests {
         let mut guard = Guard {
             ped: [0; 2],
             model: 0,
+            shift: Shift::Day,
             route,
             target: 0,
             reverse: false,
@@ -315,5 +402,32 @@ mod tests {
         assert_eq!(guard.destination(blocked, 7999), None);
         assert_eq!(guard.destination(blocked, 8000), Some(route[0]));
         assert_eq!(guard.destination(route[0], 14000), Some(route[3]));
+    }
+
+    #[test]
+    fn night_watch_uses_another_uniform_and_the_same_contractor_fallbacks() {
+        assert_eq!(Shift::at(5), Shift::Night);
+        assert_eq!(Shift::at(6), Shift::Day);
+        assert_eq!(Shift::at(17), Shift::Day);
+        assert_eq!(Shift::at(18), Shift::Night);
+        for hour in 0..12 {
+            assert_ne!(Shift::at(hour), Shift::at(hour + 12));
+        }
+        let mut day = Shift::Day.uniforms().collect::<Vec<_>>();
+        let mut night = Shift::Night.uniforms().collect::<Vec<_>>();
+        assert_ne!(day[0], night[0]);
+        day.sort_unstable();
+        night.sort_unstable();
+        assert_eq!(day, night);
+    }
+
+    #[test]
+    fn never_retire_in_front_of_the_owner_or_at_their_feet() {
+        let pos = [0.; 3];
+        assert!(!out_of_view(pos, Some(0.), [0., 18., 0.]));
+        assert!(!out_of_view(pos, Some(0.), [0., -6., 0.]));
+        assert!(!out_of_view(pos, None, [0., -18., 0.]));
+        assert!(out_of_view(pos, Some(0.), [0., -18., 0.]));
+        assert!(!out_of_view(pos, Some(std::f32::consts::FRAC_PI_2), [-18., 0., 0.]));
     }
 }

@@ -7,24 +7,24 @@ use super::{
     SET_ENTITY_AS_MISSION_ENTITY, SET_ENTITY_COORDS_NO_OFFSET, TASK_PIN, TASK_UNPIN, THREAD_ID,
     air, call, dist, guards, lottest, mm3, place, rides, staff, unplace,
 };
-use crate::modaddr::Addr;
+use crate::modaddr::{Addr, vise};
 use larp_hle::settings::shop as menu;
 use std::sync::Mutex;
 
 type Pos = [f32; 3];
 type Ped = [u64; 2];
 const NONE: Ped = [0; 2];
-const MAX_HEALTH: Addr = Addr(0x3c0_a3e0);
-const HEAL: Addr = Addr(0x3c1_3be0);
+const MAX_HEALTH: Addr = vise::ENTITY::GET_ENTITY_MAX_HEALTH;
+const HEAL: Addr = vise::ENTITY::SET_ENTITY_HEALTH;
 // LAW::_SET_CAN_LAW_ARREST_PED(ped, enabled). Copied long-drill setup only.
-const CAN_ARREST: Addr = Addr(0x3e9_01c0);
-const DEAD: Addr = Addr(0x4bd_0030);
-const IN_ANY: Addr = Addr(0x4bf_5e90);
-const CUTSCENE: Addr = Addr(0x4bf_56c0);
-const SWITCHING: Addr = Addr(0x445_fe00);
-const REQUEST: Addr = Addr(0x446_1060);
-const READY: Addr = Addr(0x446_95e0);
-const RELEASE: Addr = Addr(0x446_0770);
+const CAN_ARREST: Addr = vise::LAW::_SET_CAN_LAW_ARREST_PED;
+const DEAD: Addr = vise::PED::IS_PED_DEAD_OR_DYING;
+const IN_ANY: Addr = vise::PED::IS_PED_IN_ANY_VEHICLE;
+const CUTSCENE: Addr = vise::ANIMSCENE::_IS_CUTSCENE_PLAYING;
+const SWITCHING: Addr = vise::STREAMING::IS_PLAYER_SWITCH_IN_PROGRESS;
+const REQUEST: Addr = vise::STREAMING::REQUEST_MODEL;
+const READY: Addr = vise::STREAMING::HAS_MODEL_LOADED;
+const RELEASE: Addr = vise::STREAMING::SET_MODEL_AS_NO_LONGER_NEEDED;
 const MEDIC: &str = "s_m_x_aa_emt_00";
 const BACKUP: &str = "s_m_x_aa_privatesecurityhighend_00";
 const AIR_RESPONSE_MS: u64 = 30_000;

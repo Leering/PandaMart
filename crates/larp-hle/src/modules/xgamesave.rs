@@ -90,6 +90,7 @@ static LOADED: std::sync::Mutex<(u64, Option<SaveSeen>)> = std::sync::Mutex::new
 /// Called after each committed update of a container (on the title's
 /// thread that saved), with the container written.
 static ON_WRITE: std::sync::OnceLock<fn(&SaveSeen)> = std::sync::OnceLock::new();
+static ON_LOAD: std::sync::OnceLock<fn()> = std::sync::OnceLock::new();
 
 /// How many loads (large reads) there were, and the last one.
 pub fn last_load() -> (u64, Option<SaveSeen>) {
@@ -99,6 +100,18 @@ pub fn last_load() -> (u64, Option<SaveSeen>) {
 /// `f` is called after every committed save from now on. Once.
 pub fn on_write(f: fn(&SaveSeen)) {
     let _ = ON_WRITE.set(f);
+}
+
+/// `f` is called at every load from now on, before the title gets the data.
+/// Once.
+pub fn on_load(f: fn()) {
+    let _ = ON_LOAD.set(f);
+}
+
+/// The folder of the mod's own files, before any save was read.
+pub fn mod_folder() -> Option<PathBuf> {
+    let saves = runtime::title().saves();
+    saves.parent().is_some_and(|p| !p.as_os_str().is_empty()).then(|| saves.with_file_name("larp-mod"))
 }
 
 /// The layer's own folder for per-save files, from a container's folder
@@ -1125,6 +1138,9 @@ fn read(c: &Container, names: Option<Vec<String>>) -> Result<Vec<(String, Vec<u8
         .collect();
     if let Ok(read) = &blobs {
         if read.iter().map(|(_, d)| d.len()).sum::<usize>() >= LOAD_BYTES {
+            if let Some(f) = ON_LOAD.get() {
+                f();
+            }
             let mut loaded = LOADED.lock().unwrap_or_else(|e| e.into_inner());
             loaded.0 += 1;
             // (VODKA's Version keeps no number: the version folder's name, `v<n>`.)

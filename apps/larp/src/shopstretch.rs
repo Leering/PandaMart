@@ -40,41 +40,41 @@
 //! as shopphotos.rs (the title's own call, args-smoke.txt) [M].
 
 use super::{Rooms, call, dims, mm3, place, read, script_pool, token_of, u64_at, unplace, with_program, Prop, RESERVE_FOR_GAME, TASK_PIN, TASK_UNPIN};
-use crate::modaddr::Addr;
+use crate::modaddr::{Addr, vise};
 use std::sync::Mutex;
 
-const CREATE_VEHICLE: Addr = Addr(0x4a8_0260);
-const CREATE_PED: Addr = Addr(0x4bc_8dc0);
-const ATTACH: Addr = Addr(0x3c0_5b90);
-const IS_ATTACHED: Addr = Addr(0x3c0_dc90);
-const SPEED: Addr = Addr(0x3c0_a900);
-const INTO_VEHICLE: Addr = Addr(0x4bf_8ea0);
-const ENGINE_ON: Addr = Addr(0x4a9_3160);
-const BLOCK_EVENTS: Addr = Addr(0x4bd_5cb0);
-const KEEP_TASK: Addr = Addr(0x4bd_95e0);
-const FLEE_ATTRIBUTES: Addr = Addr(0x4bd_8d60);
-const SCENARIO_IN_PLACE: Addr = Addr(0x44c_85f0);
-const STAND_STILL: Addr = Addr(0x44c_84e0);
-const USING_SCENARIO: Addr = Addr(0x445_fc30);
-const FREEZE: Addr = Addr(0x3c0_8a00);
-const GET_COORDS: Addr = Addr(0x3c0_9d00);
-const SET_COORDS: Addr = Addr(0x3c1_3760);
-const SET_HEADING: Addr = Addr(0x3c1_3b80);
+const CREATE_VEHICLE: Addr = vise::VEHICLE::_CREATE_VEHICLE_FROM_SETUP_ASYNC;
+const CREATE_PED: Addr = vise::PED::_CREATE_PED_OUTFIT;
+const ATTACH: Addr = vise::ENTITY::ATTACH_ENTITY_TO_ENTITY;
+const IS_ATTACHED: Addr = vise::ENTITY::IS_ENTITY_ATTACHED;
+const SPEED: Addr = vise::ENTITY::GET_ENTITY_SPEED;
+const INTO_VEHICLE: Addr = vise::PED::SET_PED_INTO_VEHICLE;
+const ENGINE_ON: Addr = vise::VEHICLE::SET_VEHICLE_ENGINE_ON;
+const BLOCK_EVENTS: Addr = vise::PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS;
+const KEEP_TASK: Addr = vise::PED::SET_PED_KEEP_TASK;
+const FLEE_ATTRIBUTES: Addr = vise::PED::SET_PED_FLEE_ATTRIBUTES;
+const SCENARIO_IN_PLACE: Addr = vise::TASK::TASK_START_SCENARIO_IN_PLACE_HASH;
+const STAND_STILL: Addr = vise::TASK::TASK_STAND_STILL;
+const USING_SCENARIO: Addr = vise::PED::IS_PED_USING_ANY_SCENARIO;
+const FREEZE: Addr = vise::ENTITY::FREEZE_ENTITY_POSITION;
+const GET_COORDS: Addr = vise::ENTITY::GET_ENTITY_COORDS;
+const SET_COORDS: Addr = vise::ENTITY::SET_ENTITY_COORDS;
+const SET_HEADING: Addr = vise::ENTITY::SET_ENTITY_HEADING;
 /// GET_ENTITY_HEADING (entity 2): radians (shoprooms' probes; 0 north,
 /// counter-clockwise). SET_ENTITY_COORDS_NO_OFFSET (entity 2, place 2, three
 /// flags, a u32).
-const GET_HEADING: Addr = Addr(0x3c0_9ed0);
-const SET_COORDS_NO_OFFSET: Addr = Addr(0x3c1_36d0);
+const GET_HEADING: Addr = vise::ENTITY::GET_ENTITY_HEADING;
+const SET_COORDS_NO_OFFSET: Addr = vise::ENTITY::SET_ENTITY_COORDS_NO_OFFSET;
 /// IS_ENTITY_A_MISSION_ENTITY (entity 2) -> bool; GET_ENTITY_SCRIPT (entity
 /// 2) -> the owning script's hash (NativeDB for this build).
-const IS_MISSION_ENTITY: Addr = Addr(0x3c0_d820);
-const ENTITY_SCRIPT: Addr = Addr(0x3c0_a820);
-const REQUEST_COLLISION: Addr = Addr(0x446_9e80);
-const DOES_EXIST: Addr = Addr(0x3c0_7510);
-const RELEASE_PED: Addr = Addr(0x3c1_2f70);
-const IN_WATER: Addr = Addr(0x3c0_e0a0);
-const COLLIDED: Addr = Addr(0x3c0_d360);
-const WATER_HEIGHT: Addr = Addr(0x4a8_79a0);
+const IS_MISSION_ENTITY: Addr = vise::ENTITY::IS_ENTITY_A_MISSION_ENTITY;
+const ENTITY_SCRIPT: Addr = vise::ENTITY::GET_ENTITY_SCRIPT;
+const REQUEST_COLLISION: Addr = vise::STREAMING::REQUEST_COLLISION_AT_COORD;
+const DOES_EXIST: Addr = vise::ENTITY::DOES_ENTITY_EXIST;
+const RELEASE_PED: Addr = vise::ENTITY::SET_PED_AS_NO_LONGER_NEEDED;
+const IN_WATER: Addr = vise::ENTITY::IS_ENTITY_IN_WATER;
+const COLLIDED: Addr = vise::ENTITY::HAS_ENTITY_COLLIDED_WITH_ANYTHING;
+const WATER_HEIGHT: Addr = vise::WATER::GET_WATER_HEIGHT;
 /// "System.Threading.Tasks.Task`1<RSGS.Core.Vehicle>" / "...<RSGS.Core.Ped>".
 const VEHICLE_TASK: u64 = 0xb160_382e_3f59_ff92;
 const PED_TASK: u64 = 0x50c4_00f3_3d4a_0d55;
@@ -106,6 +106,7 @@ struct Stretch {
     /// `follow` steps: (ped n, vehicle n, offset forward/right/up, heading
     /// turn): the ped re-placed on every tick.
     follow: Vec<(usize, usize, [f32; 3], f32)>,
+    look: Option<super::camera::Look>,
 }
 
 static STATE: Mutex<Option<Stretch>> = Mutex::new(None);
@@ -558,8 +559,8 @@ unsafe fn rim_contact(
 ) {
     let clear = crossing_rim(walk, plate, origin, *cleared);
     if clear == *cleared { return; }
-    let set = image + Addr(0x3c134d0);
-    let get = image + Addr(0x3c09ca0);
+    let set = image + vise::ENTITY::SET_ENTITY_COLLISION;
+    let get = image + vise::ENTITY::GET_ENTITY_COLLISION_DISABLED;
     if set == 0 || get == 0 { return; }
     unsafe {
         let model = mm3(super::cruise::PLATE);
@@ -746,9 +747,9 @@ fn coast_idle(([x, y], held, free): ([f32; 2], bool, bool), gait: Option<[bool; 
 // The rail trial only checks contact. The older velocity comparison
 // uses the same guards and can only be selected instead of this trial.
 unsafe fn check_footing(image: usize, me: [u64; 2], brake: bool) -> bool {
-    const JUMPING: Addr = Addr(0x4bd_0ea0);
-    const IN_AIR: Addr = Addr(0x3c0_ded0);
-    const VELOCITY: Addr = Addr(0x3c1_4f10);
+    const JUMPING: Addr = vise::PED::IS_PED_JUMPING;
+    const IN_AIR: Addr = vise::ENTITY::IS_ENTITY_IN_AIR;
+    const VELOCITY: Addr = vise::ENTITY::SET_ENTITY_VELOCITY;
     if !crate::modaddr::resolving() || me == [0; 2] { return false; }
     let checks = [DOES_EXIST, super::cruise::IS_PED_ON_FOOT, JUMPING, IN_AIR].map(|key| image + key);
     let velocity = if brake { image + VELOCITY } else { 0 };
@@ -768,9 +769,9 @@ unsafe fn check_footing(image: usize, me: [u64; 2], brake: bool) -> bool {
 unsafe fn read_gait(image: usize, me: [u64; 2]) -> Option<[bool; 3]> {
     // NativeDB 1794606036 and the VISE TASK profile agree on all three
     // script IDs. These legacy keys go through the ordinary DLL resolver.
-    const WALK: Addr = Addr(0x44c_09c0);
-    const RUN: Addr = Addr(0x44c_1430);
-    const SPRINT: Addr = Addr(0x44c_14b0);
+    const WALK: Addr = vise::TASK::IS_PED_WALKING;
+    const RUN: Addr = vise::TASK::IS_PED_RUNNING;
+    const SPRINT: Addr = vise::TASK::IS_PED_SPRINTING;
     if !crate::modaddr::resolving() || me == [0; 2] { return None; }
     let readers = [WALK, RUN, SPRINT].map(|key| image + key);
     if readers.contains(&0) || image + DOES_EXIST == 0 { return None; }
@@ -922,8 +923,8 @@ impl Rig {
 /// The follow camera: vehicle, metres behind, up, the point looked at
 /// (ahead, up).
 static FOLLOW: Mutex<Option<([u64; 2], f32, f32, f32, f32)>> = Mutex::new(None);
-const GET_ROTATION: Addr = Addr(0x3c0_a7b0);
-const SET_ROTATION: Addr = Addr(0x3c1_4d00);
+const GET_ROTATION: Addr = vise::ENTITY::GET_ENTITY_ROTATION;
+const SET_ROTATION: Addr = vise::ENTITY::SET_ENTITY_ROTATION;
 
 /// GET_ROTATION and SET_ROTATION use the same radians and order here.
 /// Converting a second time snapped a 50.6 degree facing to 0.88 degrees
@@ -939,20 +940,20 @@ fn planted_rotation(mut rotation: [f32; 3], yaw: Option<f32>) -> Option<[u64; 2]
 }
 
 /// SET_VEHICLE_FORWARD_SPEED (vehicle 2, m/s, bool).
-const FORWARD_SPEED: Addr = Addr(0x4a9_33c0);
-const SET_VISIBLE: Addr = Addr(0x3c1_4f80);
+const FORWARD_SPEED: Addr = vise::VEHICLE::SET_VEHICLE_FORWARD_SPEED;
+const SET_VISIBLE: Addr = vise::ENTITY::SET_ENTITY_VISIBLE;
 /// ATTACH_CAM_TO_ENTITY (cam, entity 2, offset 2, relative) and
 /// POINT_CAM_AT_ENTITY (cam, entity 2, offset 2, bool) (NativeDB: cells 1 2 2 1).
-pub(super) const ATTACH_CAM: Addr = Addr(0x3cc_d8e0);
+pub(super) const ATTACH_CAM: Addr = vise::CAMERA::ATTACH_CAM_TO_ENTITY;
 /// IS_PED_RUNNING_TASK_ITEM_INTERACTION (ped 2, bool), GET_ITEM_INTERACTION_STATE
 /// (ped 2), _GET_ITEM_INTERACTION_ENTITY_FROM_PED (ped 2, int), CLEAR_PED_TASKS,
 /// CLEAR_PED_TASKS_IMMEDIATELY (NativeDB names, this build's handlers).
-const ITEM_RUNNING: Addr = Addr(0x44c_08d0);
-const ITEM_STATE: Addr = Addr(0x44b_ef20);
-const ITEM_ENTITY: Addr = Addr(0x44b_eeb0);
-const CLEAR_TASKS: Addr = Addr(0x44b_d630);
-const CLEAR_NOW: Addr = Addr(0x44b_d5c0);
-pub(super) const POINT_CAM_AT_ENTITY: Addr = Addr(0x3cd_5560);
+const ITEM_RUNNING: Addr = vise::TASK::IS_PED_RUNNING_TASK_ITEM_INTERACTION;
+const ITEM_STATE: Addr = vise::TASK::GET_ITEM_INTERACTION_STATE;
+const ITEM_ENTITY: Addr = vise::TASK::_GET_ITEM_INTERACTION_PROP_ENTITY;
+const CLEAR_TASKS: Addr = vise::TASK::CLEAR_PED_TASKS;
+const CLEAR_NOW: Addr = vise::TASK::CLEAR_PED_TASKS_IMMEDIATELY;
+pub(super) const POINT_CAM_AT_ENTITY: Addr = vise::CAMERA::POINT_CAM_AT_ENTITY;
 
 // Compare the actor to the last displayed deck, before moving either one
 // again. This excludes motion caused by the ship itself, including turns.
@@ -996,19 +997,19 @@ impl PostWatch {
     }
 }
 
-pub(super) const GET_FRAME_COUNT: Addr = Addr(0x3e8_5700);
-const GET_GAME_TIMER: Addr = Addr(0x3e8_5810);
+pub(super) const GET_FRAME_COUNT: Addr = vise::MISC::GET_FRAME_COUNT;
+const GET_GAME_TIMER: Addr = vise::MISC::GET_GAME_TIMER;
 
 // Passive clock and movement queries available even when the title
 // skips its usual player queries during a stop. No new hooks.
 pub(super) fn stop_reads(image: usize) -> [usize; 7] {
     [
         GET_GAME_TIMER,
-        Addr(0x3c0_9e60), // GET_ENTITY_FORWARD_VECTOR
+        vise::ENTITY::GET_ENTITY_FORWARD_VECTOR, // GET_ENTITY_FORWARD_VECTOR
         GET_ROTATION,
-        Addr(0x4bd_1280), // IS_PED_ON_FOOT
-        Addr(0x4bf_5e90), // IS_PED_IN_ANY_VEHICLE
-        Addr(0x3cd_1fc0), // GET_GAMEPLAY_CAM_ROT
+        vise::PED::IS_PED_ON_FOOT, // IS_PED_ON_FOOT
+        vise::PED::IS_PED_IN_ANY_VEHICLE, // IS_PED_IN_ANY_VEHICLE
+        vise::CAMERA::GET_GAMEPLAY_CAM_ROT, // GET_GAMEPLAY_CAM_ROT
         super::GET_INTERIOR_FROM_ENTITY,
     ].map(|read| image + read)
 }
@@ -1022,18 +1023,18 @@ pub(super) fn movement_reads(image: usize) -> [usize; 8] {
 // any entity positions. Use only completed reads during a live voyage.
 pub(super) fn voyage_reads(image: usize) -> [usize; 12] {
     [
-        Addr(0x3e8_5740), // GET_FRAME_TIME
-        Addr(0x4bc_a980), // GET_CONTROL_NORMAL
-        Addr(0x4bc_f600), // IS_CONTROL_PRESSED
-        Addr(0x3cd_1e40), // GET_GAMEPLAY_CAM_COORD
-        Addr(0x3cd_1f00), // GET_GAMEPLAY_CAM_RELATIVE_HEADING
-        Addr(0x3c0_a9e0), // GET_ENTITY_TYPE
-        Addr(0x4bc_fb50), // IS_PED_A_PLAYER
-        Addr(0x44c_09c0), // IS_PED_WALKING
-        Addr(0x44c_1430), // IS_PED_RUNNING
-        Addr(0x44c_14b0), // IS_PED_SPRINTING
-        Addr(0x4bf_5050), // GET_VEHICLE_PED_IS_USING
-        Addr(0x3cd_4910), // IS_SCREEN_FADED_OUT
+        vise::MISC::GET_FRAME_TIME, // GET_FRAME_TIME
+        vise::PAD::GET_CONTROL_NORMAL, // GET_CONTROL_NORMAL
+        vise::PAD::IS_CONTROL_PRESSED, // IS_CONTROL_PRESSED
+        vise::CAMERA::GET_GAMEPLAY_CAM_COORD, // GET_GAMEPLAY_CAM_COORD
+        vise::CAMERA::GET_GAMEPLAY_CAM_RELATIVE_HEADING, // GET_GAMEPLAY_CAM_RELATIVE_HEADING
+        vise::ENTITY::GET_ENTITY_TYPE, // GET_ENTITY_TYPE
+        vise::PED::IS_PED_A_PLAYER, // IS_PED_A_PLAYER
+        vise::TASK::IS_PED_WALKING, // IS_PED_WALKING
+        vise::TASK::IS_PED_RUNNING, // IS_PED_RUNNING
+        vise::TASK::IS_PED_SPRINTING, // IS_PED_SPRINTING
+        vise::PED::GET_VEHICLE_PED_IS_USING, // GET_VEHICLE_PED_IS_USING
+        vise::CAMERA::IS_SCREEN_FADED_OUT, // IS_SCREEN_FADED_OUT
     ].map(|read| image + read)
 }
 
@@ -1508,6 +1509,69 @@ fn entity_of_made(list: &[Made], kind: Kind, n: usize) -> Option<[u64; 2]> {
     list.iter().filter(|m| m.kind == kind && m.entity != [0; 2]).nth(n).map(|m| m.entity)
 }
 
+// Private sample pairs only. Non-extra obj props have no fixture channel.
+// Tag the specific request so a real pile can never be scaled by this test.
+const PILE_SAMPLE: u8 = 254;
+const PILE_SCALED: u8 = 255;
+use crate::shopempire::{BUNDLE_SCALE, pile_sample};
+
+// The centre chord of an irregular bag can miss its tallest edge. Compare
+// an independent vertical envelope over the footprint, in metres. Model
+// dimensions and the requested scale only choose XY sample points. All Z
+// measurements come from actual hits on the requested object.
+unsafe fn sample_extent(image: usize, entity: [u64; 2], p: &Prop) -> ([Option<f32>; 3], Option<f32>) {
+    if [GET_COORDS, super::LOS_PROBE, super::SHAPE_RESULT].iter().any(|&a| image + a == 0) {
+        return ([None; 3], None);
+    }
+    // SAFETY: same maker tick as obj. Synchronous rays use the rooms probe's buffers.
+    unsafe {
+        let centre = unplace(&call(image + GET_COORDS, &[entity[0], entity[1], 1]));
+        let pair = |origin: [f32; 3], axis: usize| {
+            let edge = |side: f32| {
+                let (mut a, mut b) = (origin, origin);
+                a[axis] += side;
+                b[axis] -= side;
+                let (a, b) = (place(a), place(b));
+                let h = call(image + super::LOS_PROBE, &[a[0], a[1], b[0], b[1], 16, 0, 0, 7])[0];
+                let [mut hit, mut end, mut normal, mut ent] = [[0u64; 4]; 4];
+                call(image + super::SHAPE_RESULT, &[h, hit.as_mut_ptr() as u64, end.as_mut_ptr() as u64, normal.as_mut_ptr() as u64, ent.as_mut_ptr() as u64, 0]);
+                (hit[0] & 255 != 0 && ent[..2] == entity).then(|| unplace(&end)[axis])
+            };
+            Some((edge(-0.7)?, edge(0.7)?))
+        };
+        let chords = std::array::from_fn(|axis| pair(centre, axis).map(|(a, b)| (b - a).abs()));
+        if image + super::MODEL_DIMENSIONS == 0 { return (chords, None); }
+        let Some((lo, hi)) = dims(image, p.model) else { return (chords, None) };
+        let scale = if p.channel == PILE_SCALED { BUNDLE_SCALE } else { 1.0 };
+        let (sin, cos) = p.heading.to_radians().sin_cos();
+        let (mut bottom, mut top) = (f32::INFINITY, f32::NEG_INFINITY);
+        // The pill bag has narrow rounded lobes. Sample them at a finer
+        // pitch and log the real orientation in this test-only comparison.
+        let steps = if p.model == mm3("prop_am_pill_bag_01a") { 9 } else { 2 };
+        if steps == 9 && image + GET_ROTATION != 0 {
+            let rot = unplace(&call(image + GET_ROTATION, &[entity[0], entity[1], 2]));
+            tracing::info!("stretch: pill bag orientation {rot:?} pivot {centre:?}");
+        }
+        let offset = |i: i32| if steps == 2 {
+            [-0.72, -0.22, 0., 0.22, 0.72][(i + 2) as usize]
+        } else {
+            i as f32 * 0.10
+        };
+        for u in (-steps..=steps).map(offset) {
+            for v in (-steps..=steps).map(offset) {
+                let x = u * scale * (hi[0] - lo[0]) * 0.5;
+                let y = v * scale * (hi[1] - lo[1]) * 0.5;
+                let point = [centre[0] + x * cos - y * sin, centre[1] + x * sin + y * cos, centre[2]];
+                if let Some((z0, z1)) = pair(point, 2) {
+                    bottom = bottom.min(z0.min(z1));
+                    top = top.max(z0.max(z1));
+                }
+            }
+        }
+        (chords, (top > bottom).then_some(top - bottom))
+    }
+}
+
 fn nums(s: &str) -> Vec<f32> {
     s.split(',').filter_map(|x| x.trim().parse().ok()).collect()
 }
@@ -1653,7 +1717,7 @@ pub(super) unsafe fn tick(image: usize, me: [u64; 2], s: &mut Rooms, now: u64, w
             })
             .collect::<Vec<_>>();
         tracing::info!("stretch: on, {} steps", steps.len());
-        *guard = Some(Stretch { steps, slide: None, made: Vec::new(), next_look: 0, follow: Vec::new(), runner_hidden: false });
+        *guard = Some(Stretch { steps, slide: None, made: Vec::new(), next_look: 0, follow: Vec::new(), runner_hidden: false, look: None });
     }
     let Some(st) = guard.as_mut() else { return };
     let Some(maker) = s.maker else { return };
@@ -1780,8 +1844,8 @@ pub(super) unsafe fn tick(image: usize, me: [u64; 2], s: &mut Rooms, now: u64, w
                             (eye, aim) = (project(eye), project(aim));
                             tracing::info!("stretch: deck camera at {home:.3?}, heading {:.3}, eye {eye:.3?}, aim {aim:.3?}", h.to_degrees());
                         }
-                        let ok = super::cam_point(image, s, eye, aim, 46.0);
-                        tracing::info!("stretch: {step}: camera {ok}");
+                        super::camera::ends(image, st.look.take());
+                        st.look = super::camera::view(image, s, &step, eye, aim, 46.0, now);
                     }
                 }
                 ["slide", model, at, offset, rest @ ..] if st.slide.is_none() => {
@@ -1837,17 +1901,20 @@ pub(super) unsafe fn tick(image: usize, me: [u64; 2], s: &mut Rooms, now: u64, w
                             || call(image + IS_ATTACHED, &h)[0] & 255 != 0 { continue; }
                         let pos = unplace(&call(image + GET_COORDS, &[h[0], h[1], 1]));
                         let model = p.model;
-                        let disabled = call(image + Addr(0x3c09ca0), &h)[0] & 255;
-                        let loaded = call(image + Addr(0x4469580), &[model, me[0], me[1]])[0] & 255;
+                        let disabled = call(image + vise::ENTITY::GET_ENTITY_COLLISION_DISABLED, &h)[0] & 255;
+                        // Called HAS_COLLISION_FOR_MODEL_LOADED and, below,
+                        // REQUEST_COLLISION_FOR_MODEL here before; VISE has other
+                        // names for the two ids. This test only logs the answer.
+                        let loaded = call(image + vise::SCRIPT::_HAS_FORCED_EVENT_PED, &[model, me[0], me[1]])[0] & 255;
                         let here = probe(model, h, pos);
                         let old = if *phase == "after" { probe(model, h, p.at) } else { (0,0) };
                         tracing::info!("ship bounds: {phase} {model:#018x} disabled {disabled} loaded {loaded} at {pos:.2?} here {here:?} old {old:?}");
                         match *phase {
                             "request" => {
                                 call(image + FREEZE, &[h[0],h[1],1]);
-                                call(image + Addr(0x4469ee0), &[model]);
+                                call(image + vise::STREAMING::_REQUEST_COMPOSITE_CLIP_SET, &[model]);
                             }
-                            "enable" => { call(image + Addr(0x3c134d0), &[h[0],h[1],1,1,0]); }
+                            "enable" => { call(image + vise::ENTITY::SET_ENTITY_COLLISION, &[h[0],h[1],1,1,0]); }
                             "move" => {
                                 let q = place([p.at[0], p.at[1], p.at[2]+85.]);
                                 call(image + SET_COORDS_NO_OFFSET, &[h[0],h[1],q[0],q[1],0,0,0,0]);
@@ -1860,8 +1927,8 @@ pub(super) unsafe fn tick(image: usize, me: [u64; 2], s: &mut Rooms, now: u64, w
                     if super::switch("LARP_CRUISE_BOUNDS").as_deref() != Some("1") { continue; }
                     let at = unplace(&call(image + GET_COORDS, &[me[0],me[1],1]));
                     let q = place([at[0],at[1],at[2]-0.78]);
-                    let inside = call(image + Addr(0x3e93280), &[q[0],q[1]])[0] as u32;
-                    let outside = call(image + Addr(0x3e934b0), &[q[0],q[1]])[0] & 255;
+                    let inside = call(image + vise::INTERIOR::GET_INTERIOR_FROM_COLLISION, &[q[0],q[1]])[0] as u32;
+                    let outside = call(image + vise::INTERIOR::IS_COLLISION_MARKED_OUTSIDE, &[q[0],q[1]])[0] & 255;
                     let proxy = call(image + super::GET_INTERIOR_AT_COORDS, &[q[0],q[1]])[0] as u32;
                     tracing::info!("ship place: {area} at {at:.2?} proxy {proxy:#x} collision {inside:#x} outside {outside}");
                 }
@@ -1881,8 +1948,37 @@ pub(super) unsafe fn tick(image: usize, me: [u64; 2], s: &mut Rooms, now: u64, w
                     } else {
                         mm3(&model.to_ascii_lowercase())
                     };
-                    s.props.push(Prop::new(key, [p[0], p[1], p[2]], p[3], !rest.contains(&"snap"), None, u64::MAX, now));
+                    let mut prop = Prop::new(key, [p[0], p[1], p[2]], p[3], !rest.contains(&"snap"), None, u64::MAX, now);
+                    if pile_sample(model) && super::switch("LARP_TEST_DND").as_deref() == Some("1") {
+                        prop.channel = PILE_SAMPLE;
+                    }
+                    s.props.push(prop);
                     tracing::info!("stretch: {step}: asked as a test prop (box {:?})", dims(image, key));
+                }
+                [action @ ("piletrial" | "pilemeasure"), model, at] => {
+                    if !pile_sample(model) || super::switch("LARP_TEST_DND").as_deref() != Some("1") { continue; }
+                    let Ok(xyz) = at.split(',').map(str::parse::<f32>).collect::<Result<Vec<_>, _>>() else { continue };
+                    let key = mm3(model);
+                    let mut samples = s.props.iter_mut().filter(|p| p.model == key && p.at.as_slice() == xyz.as_slice()
+                        && p.extra.is_none() && p.room.is_none() && p.furniture.is_none() && !p.preview
+                        && p.state == super::PropState::Made && p.until == u64::MAX && p.thread == maker.thread
+                        && matches!(p.channel, PILE_SAMPLE | PILE_SCALED));
+                    let Some(p) = samples.next() else { tracing::info!("stretch: {step}: no made sample"); continue };
+                    let e = p.entity;
+                    if samples.next().is_some() || e[0] == 0 || image + DOES_EXIST == 0 || image + super::GET_ENTITY_MODEL == 0
+                        || call(image + DOES_EXIST, &e)[0] & 255 == 0 || call(image + super::GET_ENTITY_MODEL, &e)[0] != key { continue; }
+                    if *action == "piletrial" {
+                        if p.channel == PILE_SCALED || !super::set_object_scale(image, e, BUNDLE_SCALE) { continue; }
+                        p.channel = PILE_SCALED;
+                        tracing::info!("stretch: {step}: requested {BUNDLE_SCALE}x");
+                    } else {
+                        let (chords, vertical) = sample_extent(image, e, p);
+                        tracing::info!("stretch: {step}: centre chords {chords:.4?}");
+                        match vertical {
+                            Some(height) => tracing::info!("stretch: {step}: vertical extent {height:.5}"),
+                            None => tracing::info!("stretch: {step}: vertical extent None"),
+                        }
+                    }
                 }
                 ["attach", model, n, off, rest @ ..] => {
                     let key = mm3(&model.to_ascii_lowercase());
@@ -2031,7 +2127,7 @@ pub(super) unsafe fn tick(image: usize, me: [u64; 2], s: &mut Rooms, now: u64, w
                     tracing::info!("stretch look: player ({:.2} {:.2} {:.2}) heading {h:.0}; scenario {}", p[0], p[1], p[2], call(image + USING_SCENARIO, &[me[0], me[1], 0])[0] & 0xff);
                 }
                 ["garages"] => {
-                    let inventory = call(image + Addr(0x3e8_a2d0), &[me[0], me[1]])[0] as u32;
+                    let inventory = call(image + vise::INVENTORY::_INVENTORY_GET_INVENTORY_ID_FROM_PED, &[me[0], me[1]])[0] as u32;
                     for w in crate::shopentry::WAYS.iter().filter(|w| !crate::shopentry::is_home(w) && crate::shopentry::owned(w.key)) {
                         tracing::info!("stretch garages: {} ({:08x}): spots and parked {:?}", w.name, w.key, crate::shopphone::garage_info(image, inventory, w.key, false));
                     }
@@ -2248,6 +2344,7 @@ pub(super) unsafe fn tick(image: usize, me: [u64; 2], s: &mut Rooms, now: u64, w
                         continue;
                     }
                     let at = unplace(&call(image + GET_COORDS, &[v[0], v[1], 1]));
+                    super::camera::ends(image, st.look.take());
                     let ok = super::cam_point(image, s, [at[0] + o[0], at[1] + o[1], at[2] + o[2]], at, 55.0);
                     if ok {
                         let rel = u64::from(!rest.contains(&"world"));
@@ -2299,6 +2396,7 @@ pub(super) unsafe fn tick(image: usize, me: [u64; 2], s: &mut Rooms, now: u64, w
                         continue;
                     }
                     let at = unplace(&call(image + GET_COORDS, &[v[0], v[1], 1]));
+                    super::camera::ends(image, st.look.take());
                     if super::cam_point(image, s, [at[0], at[1] - o[0], at[2] + o[1]], at, 55.0) {
                         *FOLLOW.lock().unwrap_or_else(|e| e.into_inner()) = Some((v, o[0], o[1], l[0], l[1]));
                     }
@@ -2306,11 +2404,15 @@ pub(super) unsafe fn tick(image: usize, me: [u64; 2], s: &mut Rooms, now: u64, w
                 }
                 ["chaseoff"] => {
                     *FOLLOW.lock().unwrap_or_else(|e| e.into_inner()) = None;
+                    super::camera::ends(image, st.look.take());
                     super::cam_off(image, s);
                     tracing::info!("stretch: chase camera off");
                 }
                 _ => tracing::warn!("stretch: step {step:?} not understood"),
             }
+        }
+        if let Some(look) = &mut st.look {
+            super::camera::watch(image, s, look, now);
         }
         if let Some(slide) = &mut st.slide {
             if !slide.advance(image, s, now) {

@@ -30,7 +30,7 @@
 //! - `LARP_BUSINESS_SPOTPROBE=1|<name parts>`: collection spots measured.
 //! - The clock: `shopclock` (`LARP_CLOCK_ADVANCE`, `LARP_BUSINESS_CLOCK`).
 
-use crate::modaddr::Addr;
+use crate::modaddr::{Addr, vise};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -275,21 +275,21 @@ pub(crate) fn row_name(b: &Business) -> String {
     format!("{} {}", b.name, crate::shopconfig::short_money(b.price()))
 }
 
-const INVENTORY_ID_FROM_PED: Addr = Addr(0x3e8_a2d0);
-const GET_ENTITY_COORDS: Addr = Addr(0x3c0_9d00);
-const SET_ENTITY_COORDS: Addr = Addr(0x3c1_3760);
-const SET_ENTITY_HEADING: Addr = Addr(0x3c1_3b80);
-const REQUEST_COLLISION: Addr = Addr(0x446_9e80);
-const GET_INTERIOR_AT_COORDS: Addr = Addr(0x3e8_5d40);
+const INVENTORY_ID_FROM_PED: Addr = vise::INVENTORY::_INVENTORY_GET_INVENTORY_ID_FROM_PED;
+const GET_ENTITY_COORDS: Addr = vise::ENTITY::GET_ENTITY_COORDS;
+const SET_ENTITY_COORDS: Addr = vise::ENTITY::SET_ENTITY_COORDS;
+const SET_ENTITY_HEADING: Addr = vise::ENTITY::SET_ENTITY_HEADING;
+const REQUEST_COLLISION: Addr = vise::STREAMING::REQUEST_COLLISION_AT_COORD;
+const GET_INTERIOR_AT_COORDS: Addr = vise::INTERIOR::GET_INTERIOR_AT_COORDS;
 /// IS_PED_IN_ANY_VEHICLE (ped 2 cells, three flags).
-const IN_ANY_VEHICLE: Addr = Addr(0x4bf_5e90);
+const IN_ANY_VEHICLE: Addr = vise::PED::IS_PED_IN_ANY_VEHICLE;
 /// GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD (place, ground out*, normal out*).
-const GROUND_Z: Addr = Addr(0x3e8_5910);
-const GET_ITEM: Addr = Addr(0x3e8_a4b0);
-const COUNT_WITH_ITEMID: Addr = Addr(0x3e8_a820);
-const COSTS_COUNT: Addr = Addr(0x3e8_d040);
-const COST: Addr = Addr(0x3e8_cfd0);
-const ITEM_INFO: Addr = Addr(0x3e8_cf10);
+const GROUND_Z: Addr = vise::MISC::GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD;
+const GET_ITEM: Addr = vise::INVENTORY::INVENTORY_GET_INVENTORY_ITEM;
+const COUNT_WITH_ITEMID: Addr = vise::INVENTORY::_INVENTORY_GET_ITEM_QUANTITY_WITH_ITEMID;
+const COSTS_COUNT: Addr = vise::ITEMDATABASE::_ITEMDATABASE_GET_ACQUIRE_COSTS_COUNT;
+const COST: Addr = vise::ITEMDATABASE::_ITEMDATABASE_GET_ACQUIRE_COST_BY_INDEX;
+const ITEM_INFO: Addr = vise::ITEMDATABASE::ITEMDATABASE_FILLOUT_ITEM_INFO;
 
 /// What the state holds.
 #[derive(Default)]
@@ -339,7 +339,7 @@ enum What {
     Give { amount: u32 },
 }
 
-const CUTSCENE: Addr = Addr(0x4bf_56c0);
+const CUTSCENE: Addr = vise::ANIMSCENE::_IS_CUTSCENE_PLAYING;
 
 // The gameplay clock jumps during sleep. A mission cooldown is elapsed
 // time in this loaded world only. A cutscene alone can be ordinary sleep.
@@ -728,7 +728,7 @@ pub(crate) unsafe fn buy(image: usize, handler: usize, key: u32) -> String {
             tracing::info!("business: bought {name} free at clock {now}");
             return transfer(s, i, now, None);
         }
-        let price = if i == COMPANY { company_price() } else { BUSINESSES[i].price() };
+        let price = if i == COMPANY { company_price() } else { crate::shopconcierge::deal(BUSINESSES[i].price()) };
         let inventory = call(image + INVENTORY_ID_FROM_PED, &[me[0], me[1]])[0] as u32;
         match crate::shopmoney::start(image, inventory, Ask::Charge(price), "a business") {
             Ok(ticket) => {
@@ -809,7 +809,7 @@ fn flat(pos: [f32; 3], spot: [f32; 4]) -> f32 {
 
 const COLLECTION_RADIUS: f32 = 2.5;
 
-fn near(pos: [f32; 3], spot: [f32; 4]) -> bool {
+pub(crate) fn near(pos: [f32; 3], spot: [f32; 4]) -> bool {
     flat(pos, spot) < COLLECTION_RADIUS && (pos[2] - spot[2]).abs() < 3.0
 }
 

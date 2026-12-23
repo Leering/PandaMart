@@ -3,6 +3,8 @@
 //! process (stock LARP's mods folder: LoadLibraryW before the title is
 //! mapped, no export called, no API).
 
+use std::sync::atomic::{AtomicUsize, Ordering};
+
 #[cfg(windows)]
 use windows_sys::Win32::System::Memory::{PAGE_READWRITE, VirtualProtect, VirtualQuery, MEMORY_BASIC_INFORMATION, MEM_COMMIT};
 #[cfg(windows)]
@@ -180,6 +182,28 @@ pub fn bound(base: usize, slot: usize, secs: u64) -> Option<usize> {
 /// `slot` is a method table entry whose callers take `to`'s signature.
 #[cfg(windows)]
 pub unsafe fn swap_slot(slot: usize, to: usize) -> Option<usize> {
+    // SAFETY: by contract.
+    unsafe { swap_after(slot, to, |_| {}) }
+}
+
+/// Puts `to` in the slot at `slot` with the old value already in `original`.
+/// A host that starts the title right after loading mods may have a title
+/// thread enter `to` at once, and `to` calls what `original` holds.
+///
+/// # Safety
+/// As [`swap_slot`].
+pub unsafe fn wrap_slot(slot: usize, to: usize, original: &AtomicUsize) -> Option<usize> {
+    // SAFETY: by contract.
+    unsafe { swap_after(slot, to, |was| original.store(was, Ordering::Release)) }
+}
+
+/// Puts `to` in the slot after `publish` has been given the value it
+/// replaces; the old value. `publish` runs again if the slot changed meanwhile.
+///
+/// # Safety
+/// As [`swap_slot`].
+#[cfg(windows)]
+unsafe fn swap_after(slot: usize, to: usize, mut publish: impl FnMut(usize)) -> Option<usize> {
     if !readable(slot, 8) {
         return None;
     }
@@ -189,7 +213,15 @@ pub unsafe fn swap_slot(slot: usize, to: usize) -> Option<usize> {
         if VirtualProtect(slot as *const _, 8, PAGE_READWRITE, &mut old) == 0 {
             return None;
         }
-        let was = std::sync::atomic::AtomicUsize::from_ptr(slot as *mut usize).swap(to, std::sync::atomic::Ordering::AcqRel);
+        let entry = AtomicUsize::from_ptr(slot as *mut usize);
+        let mut was = entry.load(Ordering::Acquire);
+        loop {
+            publish(was);
+            match entry.compare_exchange(was, to, Ordering::AcqRel, Ordering::Acquire) {
+                Ok(_) => break,
+                Err(now) => was = now,
+            }
+        }
         VirtualProtect(slot as *const _, 8, old, &mut old);
         Some(was)
     }
@@ -201,10 +233,62 @@ pub unsafe fn swap_slot(slot: usize, to: usize) -> Option<usize> {
 /// `slot` is a method table entry whose callers take `to`'s signature.
 #[cfg(target_os = "linux")]
 pub unsafe fn swap_slot(slot: usize, to: usize) -> Option<usize> {
+    // SAFETY: by contract.
+    unsafe { swap_after(slot, to, |_| {}) }
+}
+
+/// As on Windows; the host refuses the write if the slot changed meanwhile.
+///
+/// # Safety
+/// As [`swap_slot`].
+#[cfg(target_os = "linux")]
+unsafe fn swap_after(slot: usize, to: usize, mut publish: impl FnMut(usize)) -> Option<usize> {
     if !readable(slot, 8) {
         return None;
     }
     // SAFETY: checked readable.
     let was = unsafe { (slot as *const usize).read_volatile() };
+    publish(was);
     larp_loader::host::write(slot, &was.to_le_bytes(), &to.to_le_bytes()).then_some(was)
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_original_is_published_while_the_slot_still_holds_it() {
+        let slot = AtomicUsize::new(0x1111);
+        let mut seen = Vec::new();
+        // SAFETY: a slot of ours that nothing calls.
+        let was = unsafe { swap_after(slot.as_ptr() as usize, 0x2222, |was| seen.push((was, slot.load(Ordering::Acquire)))) };
+        assert_eq!(was, Some(0x1111));
+        assert_eq!(seen, [(0x1111, 0x1111)]);
+        assert_eq!(slot.load(Ordering::Acquire), 0x2222);
+    }
+
+    #[test]
+    fn a_slot_changed_meanwhile_publishes_the_later_value() {
+        let slot = AtomicUsize::new(0x1111);
+        let original = AtomicUsize::new(0);
+        // SAFETY: as above.
+        let was = unsafe {
+            swap_after(slot.as_ptr() as usize, 0x2222, |was| {
+                original.store(was, Ordering::Release);
+                if was == 0x1111 {
+                    slot.store(0x3333, Ordering::Release);
+                }
+            })
+        };
+        assert_eq!((was, original.load(Ordering::Acquire), slot.load(Ordering::Acquire)), (Some(0x3333), 0x3333, 0x2222));
+    }
+
+    #[test]
+    fn a_wrapped_slot_keeps_its_original() {
+        let slot = AtomicUsize::new(0x1111);
+        let original = AtomicUsize::new(0);
+        // SAFETY: as above.
+        assert_eq!(unsafe { wrap_slot(slot.as_ptr() as usize, 0x2222, &original) }, Some(0x1111));
+        assert_eq!((original.load(Ordering::Acquire), slot.load(Ordering::Acquire)), (0x1111, 0x2222));
+    }
 }

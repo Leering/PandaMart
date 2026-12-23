@@ -69,7 +69,7 @@
 //! - `LARP_GUARDS_AWAY=0`: no mission or cutscene check.
 //! - `LARP_GUARDS_RECIPE=<word>,...`: `nobuddy` (no buddy mode or tag),
 //!   `noarmed` (no buddy_force_armed tag), `nogroup` (follow by task only),
-//!   `link` (also CptnTrainer's follower call 0xC753288C9B024633, unknown).
+//!   `link` (also CptnTrainer's follower call PED::_SET_BLOCK_EVENTS_FOR_BUDDY_PEDS, unknown).
 //!
 //! Credits: CptnTrainer (CptnMath, github.com/CptnMathh/CptnTrainer,
 //! AGPL-3.0 with attribution terms; its bodyguard set-up credits worldsmith
@@ -84,7 +84,7 @@
 //! name tables (CC BY 4.0): loadout and relationship group names.
 
 use super::{call, cam_off, cam_point, dist, mm3, people_within, place, ray, read, script_pool, token_of, u64_at, unplace, with_program, Rooms, IS_MODEL_IN_CDIMAGE, PED_TASK, RESERVE_FOR_GAME, TASK_PIN, TASK_UNPIN};
-use crate::modaddr::Addr;
+use crate::modaddr::{Addr, vise};
 use crate::shopmoney::{Ask, money};
 use crate::shopprompt::Source;
 use larp_hle::settings::shop as menu;
@@ -93,131 +93,133 @@ use std::time::{Duration, Instant};
 
 // Natives (handler RVAs of build 1794606036; cells checked against each
 // handler's reads [D: phone-mod disassembly of the stubs, 2026-12-12]).
-const GET_COORDS: Addr = Addr(0x3c0_9d00);
-const GET_HEADING: Addr = Addr(0x3c0_9ed0);
+const GET_COORDS: Addr = vise::ENTITY::GET_ENTITY_COORDS;
+const GET_HEADING: Addr = vise::ENTITY::GET_ENTITY_HEADING;
 /// SET_ENTITY_COORDS (entity 2, place 2, five flags).
-const SET_COORDS: Addr = Addr(0x3c1_3760);
-const DOES_EXIST: Addr = Addr(0x3c0_7510);
+const SET_COORDS: Addr = vise::ENTITY::SET_ENTITY_COORDS;
+const DOES_EXIST: Addr = vise::ENTITY::DOES_ENTITY_EXIST;
 /// VI_CREATE_PED_FROM_MODEL_ASYNC (13 cells: model, place 2, heading in
 /// radians [C: vise, the handler wraps it by 2 pi], flags, the Native
 /// module's index of Task<Ped> in cell 12).
-const CREATE_PED: Addr = Addr(0x4bc_8dc0);
+const CREATE_PED: Addr = vise::PED::_CREATE_PED_OUTFIT;
 /// DELETE_PED / SET_PED_AS_NO_LONGER_NEEDED (cell 0: the address of the
 /// 16-byte handle; both write 16 zero bytes there [C: vise]).
-const DELETE_PED: Addr = Addr(0x4bc_9280);
-const NO_LONGER_NEEDED: Addr = Addr(0x3c1_2f70);
+const DELETE_PED: Addr = vise::PED::DELETE_PED;
+const NO_LONGER_NEEDED: Addr = vise::ENTITY::SET_PED_AS_NO_LONGER_NEEDED;
 /// SET_ENTITY_AS_MISSION_ENTITY (entity 2, two flags): the calling script
 /// takes the entity (another maker thread's guard can then be deleted).
-const MISSION_ENTITY: Addr = Addr(0x3c1_2f00);
-pub(super) const IS_MODEL_A_PED: Addr = Addr(0x446_04e0);
+const MISSION_ENTITY: Addr = vise::ENTITY::SET_ENTITY_AS_MISSION_ENTITY;
+pub(super) const IS_MODEL_A_PED: Addr = vise::STREAMING::IS_MODEL_A_PED;
 /// IS_PED_DEAD_OR_DYING (ped 2, flag).
-const DEAD_OR_DYING: Addr = Addr(0x4bd_0030);
-const GET_HEALTH: Addr = Addr(0x3c0_9f50);
-const GET_MAX_HEALTH: Addr = Addr(0x3c0_a3e0);
+const DEAD_OR_DYING: Addr = vise::PED::IS_PED_DEAD_OR_DYING;
+const GET_HEALTH: Addr = vise::ENTITY::GET_ENTITY_HEALTH;
+const GET_MAX_HEALTH: Addr = vise::ENTITY::GET_ENTITY_MAX_HEALTH;
 /// SET_ENTITY_HEALTH (entity 2, health, the one who did it 2, flag, int).
-const SET_HEALTH: Addr = Addr(0x3c1_3be0);
-const SET_MAX_HEALTH: Addr = Addr(0x3c1_4790);
+const SET_HEALTH: Addr = vise::ENTITY::SET_ENTITY_HEALTH;
+const SET_MAX_HEALTH: Addr = vise::ENTITY::SET_ENTITY_MAX_HEALTH;
 /// _FORCE_SET_PED_ARMOUR_ON_BODY_PART (ped 2, f32 value, zone 0-5, flag) and
 /// its reader (ped 2, zone) -> f32 [C: vise names; D: cells].
-const ARMOUR_SET: Addr = Addr(0x4bc_a200);
-const ARMOUR_GET: Addr = Addr(0x4bc_b960);
+const ARMOUR_SET: Addr = vise::PED::_FORCE_SET_PED_ARMOUR_ON_BODY_PART;
+const ARMOUR_GET: Addr = vise::PED::_GET_PED_ARMOUR_ON_BODY_PART;
 /// GET_PED_GROUP_INDEX (ped 2) -> the 16-byte group; CREATE_GROUP () ->
 /// group; DOES_GROUP_EXIST (group 2).
-const GROUP_OF: Addr = Addr(0x4bc_c890);
-const CREATE_GROUP: Addr = Addr(0x4bc_8c20);
-const GROUP_EXISTS: Addr = Addr(0x4bc_9780);
+const GROUP_OF: Addr = vise::PED::GET_PED_GROUP_INDEX;
+const CREATE_GROUP: Addr = vise::PED::CREATE_GROUP;
+const GROUP_EXISTS: Addr = vise::PED::DOES_GROUP_EXIST;
 /// SET_PED_AS_GROUP_LEADER (ped 2, group 2, replace flag).
-const SET_LEADER: Addr = Addr(0x4bd_7af0);
+const SET_LEADER: Addr = vise::PED::SET_PED_AS_GROUP_LEADER;
 /// SET_PED_AS_GROUP_MEMBER (ped 2, group 2).
-const SET_MEMBER: Addr = Addr(0x4bd_7b80);
+const SET_MEMBER: Addr = vise::PED::SET_PED_AS_GROUP_MEMBER;
 /// IS_PED_GROUP_MEMBER (ped 2, group 2, pending flag).
-const IS_MEMBER: Addr = Addr(0x4bd_0840);
+const IS_MEMBER: Addr = vise::PED::IS_PED_GROUP_MEMBER;
 /// GET_GROUP_SIZE (group 2, has-leader out, count out); GET_PED_AS_GROUP_MEMBER
 /// (group 2, index) -> ped 2.
-const GROUP_SIZE: Addr = Addr(0x4bc_ae70);
-const GROUP_MEMBER: Addr = Addr(0x4bc_ba60);
-const REMOVE_FROM_GROUP: Addr = Addr(0x4bd_43f0);
+const GROUP_SIZE: Addr = vise::PED::GET_GROUP_SIZE;
+const GROUP_MEMBER: Addr = vise::PED::GET_PED_AS_GROUP_MEMBER;
+const REMOVE_FROM_GROUP: Addr = vise::PED::REMOVE_PED_FROM_GROUP;
 /// SET_GROUP_SEPARATION_RANGE (group 2, f32 m).
-const SEPARATION: Addr = Addr(0x4bd_70a0);
+const SEPARATION: Addr = vise::PED::SET_GROUP_SEPARATION_RANGE;
 /// SET_PED_CAN_TELEPORT_TO_GROUP_LEADER (ped 2, group 2, flag).
-const TELEPORT_TO_LEADER: Addr = Addr(0x4bd_8430);
+const TELEPORT_TO_LEADER: Addr = vise::PED::SET_PED_CAN_TELEPORT_TO_GROUP_LEADER;
 /// _SET_ENABLE_GROUP_FOLLOW (group 2, flag) [C: vise name].
-const GROUP_FOLLOW: Addr = Addr(0x4bd_6ab0);
+const GROUP_FOLLOW: Addr = vise::PED::_SET_ENABLE_GROUP_FOLLOW;
 /// _SET_ENABLE_BUDDY_MODE (ped 2, flag) [C: vise name].
-const BUDDY_MODE: Addr = Addr(0x4bd_6a30);
+const BUDDY_MODE: Addr = vise::PED::_SET_ENABLE_BUDDY_MODE;
 /// _BUDDY_ADD_PED (owner 2, buddy 2) [C: vise name]: recipe `buddyadd`.
-const BUDDY_ADD: Addr = Addr(0x4bc_6fa0);
-/// 0xC753288C9B024633 (ped 2, ped 2, flag, flag) and its undo
-/// 0xF3043095112DFF9F: CptnTrainer's guard calls them; what they do is not
+const BUDDY_ADD: Addr = vise::PED::_BUDDY_ADD_PED;
+/// PED::_SET_BLOCK_EVENTS_FOR_BUDDY_PEDS (ped 2, ped 2, flag, flag) and its undo
+/// PED::_REMOVE_FOLLOWER_FROM_PED: CptnTrainer's guard calls them; what they do is not
 /// known (recipe `link`).
-const FOLLOWER_LINK: Addr = Addr(0x4bd_5b20);
-const FOLLOWER_UNLINK: Addr = Addr(0x4bd_3de0);
-/// _ADD_PED_BEHAVIOR_TAG (ped 2, tag hash).
-const BEHAVIOR_TAG: Addr = Addr(0x4bd_3a00);
+const FOLLOWER_LINK: Addr = vise::PED::_SET_BLOCK_EVENTS_FOR_BUDDY_PEDS;
+const FOLLOWER_UNLINK: Addr = vise::PED::_REMOVE_FOLLOWER_FROM_PED;
+/// _ADD_PED_BEHAVIOR_TAG (ped 2, tag hash); VISE calls this id
+/// _PUSH_MOOD_ON_PED.
+const BEHAVIOR_TAG: Addr = vise::PED::_PUSH_MOOD_ON_PED;
 /// SET_PED_RELATIONSHIP_GROUP_HASH (ped 2, hash).
-const SET_REL: Addr = Addr(0x4bd_a5d0);
-const GET_REL: Addr = Addr(0x4bc_d6a0);
+const SET_REL: Addr = vise::PED::SET_PED_RELATIONSHIP_GROUP_HASH;
+const GET_REL: Addr = vise::PED::GET_PED_RELATIONSHIP_GROUP_HASH;
 /// SET_RELATIONSHIP_BETWEEN_GROUPS (kind 0-5, hash, hash).
-const REL_BETWEEN: Addr = Addr(0x4bd_b410);
+const REL_BETWEEN: Addr = vise::PED::SET_RELATIONSHIP_BETWEEN_GROUPS;
 /// SET_PED_COMBAT_ATTRIBUTES (ped 2, attribute, flag).
-const COMBAT_ATTR: Addr = Addr(0x3cd_7a40);
-const COMBAT_ABILITY: Addr = Addr(0x3cd_79c0);
-const ACCURACY: Addr = Addr(0x4bd_78e0);
+const COMBAT_ATTR: Addr = vise::PED::SET_PED_COMBAT_ATTRIBUTES;
+const COMBAT_ABILITY: Addr = vise::PED::SET_PED_COMBAT_ABILITY;
+const ACCURACY: Addr = vise::PED::SET_PED_ACCURACY;
 /// SET_PED_CONFIG_FLAG (ped 2, flag number, on).
-const CONFIG_FLAG: Addr = Addr(0x4bd_8670);
-const FLEE_ATTRIBUTES: Addr = Addr(0x4bd_8d60);
-const BLOCK_EVENTS: Addr = Addr(0x4bd_5cb0);
+const CONFIG_FLAG: Addr = vise::PED::SET_PED_CONFIG_FLAG;
+const FLEE_ATTRIBUTES: Addr = vise::PED::SET_PED_FLEE_ATTRIBUTES;
+const BLOCK_EVENTS: Addr = vise::PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS;
 /// _GIVE_WEAPON_COLLECTION_TO_PED (ped 2, loadout hash, joaat("loadout")).
-const GIVE_LOADOUT: Addr = Addr(0x4a8_7ea0);
+const GIVE_LOADOUT: Addr = vise::WEAPON::_GIVE_WEAPON_COLLECTION_TO_PED;
 /// GET_BEST_PED_WEAPON (ped 2, two ints) -> weapon hash.
-const BEST_WEAPON: Addr = Addr(0x4a8_21a0);
+const BEST_WEAPON: Addr = vise::WEAPON::GET_BEST_PED_WEAPON;
 /// SET_CURRENT_PED_WEAPON (ped 2, weapon, five ints: CptnTrainer's 1 0 0 0 4).
-const SET_WEAPON: Addr = Addr(0x4a8_eca0);
-/// _GET_PED_CURRENT_HELD_WEAPON (ped 2) -> weapon hash.
-const HELD_WEAPON: Addr = Addr(0x4a8_5c40);
-const IS_ARMED: Addr = Addr(0x4a8_9230);
-const IS_PISTOL: Addr = Addr(0x4a8_b550);
-const IS_RIFLE: Addr = Addr(0x4a8_b670);
-const IS_SHOTGUN: Addr = Addr(0x4a8_b790);
+const SET_WEAPON: Addr = vise::WEAPON::SET_CURRENT_PED_WEAPON;
+/// _GET_PED_CURRENT_HELD_WEAPON (ped 2) -> weapon hash; VISE calls this id
+/// GET_SELECTED_PED_WEAPON.
+const HELD_WEAPON: Addr = vise::WEAPON::GET_SELECTED_PED_WEAPON;
+const IS_ARMED: Addr = vise::WEAPON::IS_PED_ARMED;
+const IS_PISTOL: Addr = vise::WEAPON::IS_WEAPON_PISTOL;
+const IS_RIFLE: Addr = vise::WEAPON::IS_WEAPON_RIFLE;
+const IS_SHOTGUN: Addr = vise::WEAPON::IS_WEAPON_SHOTGUN;
 /// IS_PED_IN_ANY_VEHICLE (ped 2, three flags); GET_VEHICLE_PED_IS_USING
 /// (ped 2, int) -> vehicle 2.
-const IN_ANY_VEHICLE: Addr = Addr(0x4bf_5e90);
-const VEHICLE_USING: Addr = Addr(0x4bf_5050);
+const IN_ANY_VEHICLE: Addr = vise::PED::IS_PED_IN_ANY_VEHICLE;
+const VEHICLE_USING: Addr = vise::PED::GET_VEHICLE_PED_IS_USING;
 /// IS_VEHICLE_SEAT_FREE (vehicle 2, seat); GET_VEHICLE_MAX_NUMBER_OF_PASSENGERS.
-const SEAT_FREE: Addr = Addr(0x4a8_a720);
-const PASSENGERS: Addr = Addr(0x4a8_4370);
+const SEAT_FREE: Addr = vise::VEHICLE::IS_VEHICLE_SEAT_FREE;
+const PASSENGERS: Addr = vise::VEHICLE::GET_VEHICLE_MAX_NUMBER_OF_PASSENGERS;
 /// SET_PED_INTO_VEHICLE (ped 2, vehicle 2, seat).
-const INTO_VEHICLE: Addr = Addr(0x4bf_8ea0);
+const INTO_VEHICLE: Addr = vise::PED::SET_PED_INTO_VEHICLE;
 /// TASK_ENTER_VEHICLE (ped 2, vehicle 2, timeout ms (not 0), seat, f32
 /// speed, flags).
-const ENTER_VEHICLE: Addr = Addr(0x4bf_a020);
-const GETTING_IN: Addr = Addr(0x4bf_5b70);
+const ENTER_VEHICLE: Addr = vise::TASK::TASK_ENTER_VEHICLE;
+const GETTING_IN: Addr = vise::PED::IS_PED_GETTING_INTO_A_VEHICLE;
 /// TASK_LEAVE_ANY_VEHICLE (ped 2, int, int).
-const LEAVE_ANY_VEHICLE: Addr = Addr(0x44c_7440);
+const LEAVE_ANY_VEHICLE: Addr = vise::TASK::TASK_LEAVE_ANY_VEHICLE;
 /// TASK_FOLLOW_TO_OFFSET_OF_ENTITY (ped 2, target 2, offset 2, f32 speed,
 /// timeout, f32 stop range, two unread cells, persist, an unread cell, flag).
-const FOLLOW_OFFSET: Addr = Addr(0x44c_58a0);
+const FOLLOW_OFFSET: Addr = vise::TASK::TASK_FOLLOW_TO_OFFSET_OF_ENTITY;
 /// TASK_STAND_STILL (ped 2, ms; -1 forever).
-const STAND_STILL: Addr = Addr(0x44c_84e0);
+const STAND_STILL: Addr = vise::TASK::TASK_STAND_STILL;
 /// TASK_START_SCENARIO_IN_PLACE_HASH (ped 2, type, 0, enter anim, 0, heading
 /// -1.0, false): the wait pose, "stand_police_guard" (0x797321EB; shown to
 /// hold on Clear the road's officers, run 855) instead of a bare stand.
 /// LARP_GUARDS_WAIT_POSE=<scenario name> (a test) tries another.
-const SCENARIO_IN_PLACE: Addr = Addr(0x44c_85f0);
+const SCENARIO_IN_PLACE: Addr = vise::TASK::TASK_START_SCENARIO_IN_PLACE_HASH;
 pub(super) const WAIT_POSE: u32 = 0x7973_21eb;
 /// CLEAR_PED_TASKS (entity 2, flag, any).
-const CLEAR_TASKS: Addr = Addr(0x44b_d630);
+const CLEAR_TASKS: Addr = vise::TASK::CLEAR_PED_TASKS;
 /// TASK_COMBAT_PED (ped 2, target 2, four ints: CptnTrainer's 0 0 -1 0).
-const COMBAT_PED: Addr = Addr(0x44c_4990);
+const COMBAT_PED: Addr = vise::TASK::TASK_COMBAT_PED;
 /// IS_PED_IN_COMBAT (ped 2, target 2; 0 = anyone).
-const IN_COMBAT: Addr = Addr(0x3cd_46a0);
+const IN_COMBAT: Addr = vise::PED::IS_PED_IN_COMBAT;
 /// _IS_CUTSCENE_PLAYING () [C: vise name; the scripts call it].
-const CUTSCENE: Addr = Addr(0x4bf_56c0);
-const FADED_OUT: Addr = Addr(0x3cd_4910);
-const SWITCHING: Addr = Addr(0x445_fe00);
-const INVENTORY_ID_FROM_PED: Addr = Addr(0x3e8_a2d0);
+const CUTSCENE: Addr = vise::ANIMSCENE::_IS_CUTSCENE_PLAYING;
+const FADED_OUT: Addr = vise::CAMERA::IS_SCREEN_FADED_OUT;
+const SWITCHING: Addr = vise::STREAMING::IS_PLAYER_SWITCH_IN_PROGRESS;
+const INVENTORY_ID_FROM_PED: Addr = vise::INVENTORY::_INVENTORY_GET_INVENTORY_ID_FROM_PED;
 /// GET_PLAYER_WANTED_LEVEL (ped 2) [C: vise, a ped handle in this build].
-const WANTED: Addr = Addr(0x3e8_85a0);
+const WANTED: Addr = vise::PLAYER::GET_PLAYER_WANTED_LEVEL;
 
 /// joaat("rel_player_ally") and joaat("rel_player_enemy") (script_hashes.tsv).
 const REL_PLAYER_ALLY: u32 = 0xa448_ef1c;
@@ -246,13 +248,13 @@ const PCF_NEVER_LEAVES_GROUP: u64 = 222;
 /// kills not seen or reported as crimes (the owner's play, 19:02: 2 stars 18 s
 /// after his guards' fight, though they have DontInfluenceWantedLevel). Off
 /// with LARP_GUARDS_WITNESS=0 (a comparison run).
-const SUPPRESS_WITNESSES: Addr = Addr(0x3e9_2890);
-const SUPPRESS_REPORTS: Addr = Addr(0x3e9_2830);
+const SUPPRESS_WITNESSES: Addr = vise::LAW::_SUPPRESS_WITNESSES_FOR_PED;
+const SUPPRESS_REPORTS: Addr = vise::LAW::_SUPPRESS_WITNESS_REPORTS_FOR_PED;
 /// LAW::_SET_ALL_PEDS_IGNORE_PED_CRIMES (ped, b) [law flags bit 27] and
 /// config flag 113 CantWitnessCrimes, as vise sets on its companions: nobody
 /// reacts to a guard's crimes (the owner's play: guards' fights brought 2
 /// stars). LARP_GUARDS_CRIMES=0 leaves them off (a comparison run).
-const ALL_IGNORE_CRIMES: Addr = Addr(0x3e8_fef0);
+const ALL_IGNORE_CRIMES: Addr = vise::LAW::_SET_ALL_PEDS_IGNORE_PED_CRIMES;
 const PCF_CANT_WITNESS_CRIMES: u64 = 113;
 
 /// At most this many guards (see the module text).
@@ -2045,11 +2047,11 @@ unsafe fn behave(image: usize, me: [u64; 2], pos: [f32; 3], my_car: Option<[u64;
     }
 }
 
-pub(super) const IS_PLAYER: Addr = Addr(0x4bc_fb50);
-const MEDIC_PROTECTION: Addr = Addr(0x3c1_4370);
+pub(super) const IS_PLAYER: Addr = vise::PED::IS_PED_A_PLAYER;
+const MEDIC_PROTECTION: Addr = vise::ENTITY::SET_ENTITY_INVINCIBLE;
 // Optional PED::_SET_PED_ACCURACY_PROFILE (ped, profileKey). The title's
 // scripts use the perfectaccuracy key with this handler (build 1794606036).
-const MEDIC_PROFILE: Addr = Addr(0x3cd_78c0);
+const MEDIC_PROFILE: Addr = vise::PED::_SET_PED_ACCURACY_PROFILE;
 const PERFECT_ACCURACY: u32 = crate::shop::joaat(b"perfectaccuracy");
 const SKEL_HEAD: u32 = crate::shop::joaat(b"skel_head");
 

@@ -14,11 +14,12 @@ mod page;
 mod png;
 mod text;
 
-pub use page::{Page, Row, RowKind, Showroom, panda_icon_png};
+pub use page::{Offer, Page, Row, RowKind, Showroom, panda_icon_png};
 static FURNITURE_PHOTOS: &[&[u8]] = &[];
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::time::{Duration, Instant};
 
 /// The page shown, and its number (changes with every new page).
 static PAGE: Mutex<Option<Page>> = Mutex::new(None);
@@ -75,6 +76,54 @@ static DRAWN: Mutex<Option<(u64, u32, u32, std::sync::Arc<Vec<[u8; 4]>>)>> = Mut
 /// banner): an older drawing stands in for a new page only of its kind.
 static DRAWN_KIND: AtomicUsize = AtomicUsize::new(usize::MAX);
 
+/// What the page drawn last sells, with the number of that page.
+static OFFERED: Mutex<(u64, Option<Offer>)> = Mutex::new((0, None));
+/// The offer on the phone's screen: since when, and its last copy.
+static ON_SCREEN: Mutex<Option<Seen>> = Mutex::new(None);
+type Seen = (Offer, Instant, Instant);
+/// Longer than this without a copy and the player may have seen something else
+/// in between.
+const OFFER_GAP: Duration = Duration::from_millis(250);
+
+/// Since when `seen` has this offer without a gap. A new picture with the same
+/// offer goes on, one with another price does not.
+fn since(seen: Option<Seen>, offer: Offer, now: Instant) -> Option<Instant> {
+    seen.filter(|&(o, _, last)| o == offer && now.saturating_duration_since(last) < OFFER_GAP)
+        .map(|(_, since, _)| since)
+}
+
+/// Page `number` was put on the phone's screen.
+fn copied(number: u64) {
+    let (page, offer) = *OFFERED.lock().unwrap_or_else(|e| e.into_inner());
+    let offer = offer.filter(|_| page == number);
+    let now = Instant::now();
+    let mut seen = ON_SCREEN.lock().unwrap_or_else(|e| e.into_inner());
+    *seen = offer.map(|o| (o, since(*seen, o, now).unwrap_or(now), now));
+}
+
+/// Since when the phone shows this offer without a gap, or None.
+pub fn drawn(offer: Offer) -> Option<Instant> {
+    let seen = *ON_SCREEN.lock().unwrap_or_else(|e| e.into_inner());
+    since(seen, offer, Instant::now())
+}
+
+/// Whether a page can get onto the phone's own screen, or only into a window.
+/// This layer has no window for it.
+pub fn on_phone() -> bool {
+    true
+}
+
+/// A drawn page, as the DLL's own phone screen names it.
+pub struct Frame {
+    pub rgba: std::sync::Arc<Vec<[u8; 4]>>,
+}
+
+/// The page drawn last, for the test which writes the pages to files.
+pub fn current() -> Option<Frame> {
+    let drawn = DRAWN.lock().unwrap_or_else(|e| e.into_inner());
+    drawn.as_ref().map(|d| Frame { rgba: d.3.clone() })
+}
+
 fn kind_of(p: &Page) -> usize {
     if p.home_icon {
         1
@@ -96,6 +145,7 @@ fn draw_now(width: u32, height: u32) {
     let base = page.home_icon.then(|| home_base(width, height)).flatten();
     let px = std::sync::Arc::new(page::draw_on(&page, width, height, base.as_deref()));
     tracing::debug!(width, height, ms = started.elapsed().as_millis() as u64, "phone screen: page drawn");
+    *OFFERED.lock().unwrap_or_else(|e| e.into_inner()) = (number, page.offer);
     *DRAWN.lock().unwrap_or_else(|e| e.into_inner()) = Some((number, width, height, px));
     DRAWN_KIND.store(kind_of(&page), Ordering::Release);
 }
@@ -352,6 +402,7 @@ pub(crate) fn finished(list: &crate::host::HostList, texture: &windows::Win32::G
         crate::barriers::record_textures(&list.list, &[back]);
     }
     COPIES.fetch_add(1, Ordering::Relaxed);
+    copied(number);
 }
 
 /// Copies recorded (for the log).

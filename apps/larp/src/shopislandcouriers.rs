@@ -2,6 +2,7 @@
 //! The last stretch is a real ped walking from the south landing through the
 //! open hall. Pending money remains in the save until the bag is inside.
 
+use crate::modaddr::vise;
 use super::{
     DOES_ENTITY_EXIST, GET_ENTITY_COORDS, GET_ENTITY_MODEL, Prop, PropState, Rooms, SET_ENTITY_AS_MISSION_ENTITY,
     FREEZE_ENTITY_POSITION, SET_ENTITY_COORDS_NO_OFFSET, SET_ENTITY_ROTATION, TASK_TURN_TO_FACE_COORD, call, dist, guards, islandpiles, islandvault, lottest,
@@ -35,16 +36,16 @@ const STOP: Point = [LANDING[0], SAFE[1] - 0.52, SAFE[2]];
 const ROOT: f32 = 1.02;
 const STRAP: f32 = 0.585;
 const TILT: f32 = -0.20;
-const GO_STRAIGHT: Addr = Addr(0x44c_5be0);
-const BLOCK_EVENTS: Addr = Addr(0x4bd_5cb0);
-const KEEP_TASK: Addr = Addr(0x4bd_95e0);
-const INVINCIBLE: Addr = Addr(0x3c1_4370);
-const DELETE_PED: Addr = Addr(0x4bc_9280);
-const IS_PLAYER: Addr = Addr(0x4bc_fb50);
-const DEAD: Addr = Addr(0x4bd_0030);
-const SET_COLLISION: Addr = Addr(0x3c1_34d0);
-const BONE_INDEX: Addr = Addr(0x3c0_9b00);
-const BONE_POSITION: Addr = Addr(0x3c0_ccf0);
+const GO_STRAIGHT: Addr = vise::TASK::TASK_GO_STRAIGHT_TO_COORD;
+const BLOCK_EVENTS: Addr = vise::PED::SET_BLOCKING_OF_NON_TEMPORARY_EVENTS;
+const KEEP_TASK: Addr = vise::PED::SET_PED_KEEP_TASK;
+const INVINCIBLE: Addr = vise::ENTITY::SET_ENTITY_INVINCIBLE;
+const DELETE_PED: Addr = vise::PED::DELETE_PED;
+const IS_PLAYER: Addr = vise::PED::IS_PED_A_PLAYER;
+const DEAD: Addr = vise::PED::IS_PED_DEAD_OR_DYING;
+const SET_COLLISION: Addr = vise::ENTITY::SET_ENTITY_COLLISION;
+const BONE_INDEX: Addr = vise::ENTITY::GET_ENTITY_BONE_INDEX_BY_NAME;
+const BONE_POSITION: Addr = vise::ENTITY::GET_WORLD_POSITION_OF_ENTITY_BONE;
 
 static READY: AtomicU64 = AtomicU64::new(u64::MAX);
 static NEXT_FRAME: AtomicU64 = AtomicU64::new(u64::MAX);

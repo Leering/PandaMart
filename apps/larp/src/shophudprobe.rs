@@ -19,7 +19,7 @@
 //! While a prompt of the probe exists its action's type, states and progress
 //! are logged every 100 ms, and its object's changed words on each change.
 
-use crate::modaddr::Addr;
+use crate::modaddr::{Addr, internal, vise};
 use std::sync::Mutex;
 use std::time::Instant;
 
@@ -27,20 +27,20 @@ use crate::shop::call;
 use crate::shophud::{object, read, with_text};
 
 
-const CREATE_PROMPT: Addr = Addr(0x450_4dd0);
-const ADD_PROMPT_FLAG: Addr = Addr(0x44f_bf20);
-const ADD_ACTION_FLAG: Addr = Addr(0x44f_bf70);
-const GET_ACTION: Addr = Addr(0x44f_bfc0);
-const SET_ACTION_TEXT: Addr = Addr(0x450_77b0);
-const PROMPT_SETTING: Addr = Addr(0x450_7350);
-const REMOVE_PROMPT: Addr = Addr(0x450_a780);
-const PROGRESS: Addr = Addr(0x450_1100);
-const SHOW_OBJECTIVE: Addr = Addr(0x44c_d4f0);
-const PRINT_OBJECTIVE: Addr = Addr(0x44c_cca0);
-const TEXT_330: Addr = Addr(0x44c_e240);
-const TEXT_DE0: Addr = Addr(0x44c_d910);
-const GET_ENTITY_COORDS: Addr = Addr(0x3c0_9d00);
-const GET_ENTITY_HEADING: Addr = Addr(0x3c0_9ed0);
+const CREATE_PROMPT: Addr = vise::PLAYER::_REGISTER_INTERACTION_GROUP;
+const ADD_PROMPT_FLAG: Addr = vise::PLAYER::_ADD_INTERACTION_GROUP_FLAG;
+const ADD_ACTION_FLAG: Addr = vise::PLAYER::_ADD_INTERACTION_OPTION_FLAG;
+const GET_ACTION: Addr = vise::PLAYER::_ADD_INTERACTION_OPTION;
+const SET_ACTION_TEXT: Addr = vise::PLAYER::_SET_PLAYER_ACTION_PROMPT_LABEL_TEXT;
+const PROMPT_SETTING: Addr = vise::PLAYER::_SET_PLAYER_ACTION_POINT_APPEARANCE;
+const REMOVE_PROMPT: Addr = vise::PLAYER::_UNREGISTER_INTERACTION_GROUP;
+const PROGRESS: Addr = vise::PLAYER::_GET_PLAYER_HOLD_PROGRESS;
+const SHOW_OBJECTIVE: Addr = vise::UILOG::UILOG_SET_CACHED_OBJECTIVE;
+const PRINT_OBJECTIVE: Addr = vise::UILOG::_UILOG_PRINT_CACHED_OBJECTIVE;
+const TEXT_330: Addr = vise::HUD::_SET_PAUSEMAP_MESSAGE;
+const TEXT_DE0: Addr = vise::HUD::_SET_MISSION_HUD_ITEM_TEXT_STRING;
+const GET_ENTITY_COORDS: Addr = vise::ENTITY::GET_ENTITY_COORDS;
+const GET_ENTITY_HEADING: Addr = vise::ENTITY::GET_ENTITY_HEADING;
 
 /// Flags the title's rental prompts add (run 300).
 const RENTAL_PROMPT_FLAG: u64 = 0xf98f_e819;
@@ -81,7 +81,7 @@ pub(crate) unsafe fn tick(image: usize, original: usize) {
     let text = std::env::var("LARP_HUD_TEST_TEXT").unwrap_or_else(|_| "Collect $8,336 from The Vault".to_owned());
     // On the blips' host thread only, as shophud.rs.
     // SAFETY: by contract; a native with no argument.
-    let thread = unsafe { call(image + Addr(0x446_8ff0), &[]) }[0] as u32;
+    let thread = unsafe { call(image + vise::SCRIPT::GET_ID_OF_THIS_THREAD, &[]) }[0] as u32;
     if crate::shopmap::host() != Some(thread) {
         return;
     }
@@ -156,7 +156,7 @@ pub(crate) unsafe fn tick(image: usize, original: usize) {
                     // The prompt definitions (FUN_141cf90c0: image+0x9e24fa0 rows of 0x58 bytes,
                     // count at +8) and the 0x100 bytes behind each of a row's action entries.
                     use std::fmt::Write as _;
-                    let table = read(image + Addr(0x9e2_4fa0), 0x10).unwrap_or_default();
+                    let table = read(image + internal::HUD_TABLE, 0x10).unwrap_or_default();
                     let at = table.get(0..8).map_or(0, |b| u64::from_le_bytes(b.try_into().unwrap_or_default())) as usize;
                     let n = table.get(8..12).map_or(0, |b| u32::from_le_bytes(b.try_into().unwrap_or_default())) as usize;
                     let mut out = String::new();
@@ -186,7 +186,7 @@ pub(crate) unsafe fn tick(image: usize, original: usize) {
                     // The title's prompt types (FUN_140c84880: image+0x99aaca0, a u16 count at
                     // +8, 0x50-byte rows sorted by key): the 12-cell create's cell 0 is one.
                     use std::fmt::Write as _;
-                    let head = read(image + Addr(0x99a_aca0), 0x10).unwrap_or_default();
+                    let head = read(image + internal::PROMPT_TYPES, 0x10).unwrap_or_default();
                     let at = head.get(0..8).map_or(0, |b| u64::from_le_bytes(b.try_into().unwrap_or_default())) as usize;
                     let n = head.get(8..10).map_or(0, |b| u16::from_le_bytes(b.try_into().unwrap_or_default())) as usize;
                     let mut out = String::new();
@@ -205,12 +205,12 @@ pub(crate) unsafe fn tick(image: usize, original: usize) {
                     tracing::info!("hud test: a mission's objective stands in, shown until cleared");
                 }
                 "clearmission" => {
-                    call(image + Addr(0x44b_c7a0), &[]);
+                    call(image + vise::UILOG::_CLEAR_CACHED_OBJECTIVE, &[]);
                     tracing::info!("hud test: the objective cleared");
                 }
                 "blipnames" => {
                     // Every blip whose label holder (+0x130) carries a string (+8).
-                    let pool = read(image + Addr(0x7bc_6828), 8).map_or(0, |b| u64::from_le_bytes(b.try_into().unwrap_or_default())) as usize;
+                    let pool = read(image + internal::BLIP_POOL, 8).map_or(0, |b| u64::from_le_bytes(b.try_into().unwrap_or_default())) as usize;
                     let head = read(pool, 0x38).unwrap_or_default();
                     let u64_at = |b: &[u8], o: usize| b.get(o..o + 8).map_or(0, |c| u64::from_le_bytes(c.try_into().unwrap_or_default())) as usize;
                     let u32_at = |b: &[u8], o: usize| b.get(o..o + 4).map_or(0, |c| u32::from_le_bytes(c.try_into().unwrap_or_default()));
@@ -242,11 +242,11 @@ pub(crate) unsafe fn tick(image: usize, original: usize) {
                 }
                 "t330" => {
                     with_text(&format!("{text} (330)"), |v| call(image + TEXT_330, &[v]));
-                    tracing::info!("hud test: 0x44ce240 given the text");
+                    tracing::info!("hud test: {TEXT_330:#x} given the text");
                 }
                 "tde0" => {
                     with_text(&format!("{text} (DE0)"), |v| call(image + TEXT_DE0, &[v]));
-                    tracing::info!("hud test: 0x44cd910 given the text");
+                    tracing::info!("hud test: {TEXT_DE0:#x} given the text");
                 }
                 other => tracing::warn!("hud test: unknown step {other}"),
             }

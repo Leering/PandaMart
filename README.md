@@ -68,6 +68,7 @@ You also pay for each square metre of all floors and the garage, $2,500 by defau
 Known limits of drawn homes:
 
 - A bed in your own home does not save the game yet. Save elsewhere.
+- Pandakea furniture cannot be placed in a home you draw yet.
 - After loading, the game can place you away from your home.
 - All floors have the same outline.
 - A house has at most 24 lamps, so a large one can have unlit rooms and halls.

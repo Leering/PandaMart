@@ -322,6 +322,22 @@ fn dll_dir_of_own() -> Option<PathBuf> {
     OWN_FILE.get().and_then(|f| f.as_deref()).and_then(|f| f.parent().map(Path::to_path_buf))
 }
 
+/// The shop's input in a native port of the title, which has no GameInput.
+#[cfg(windows)]
+fn native_input(base: usize) -> Result<(), String> {
+    use crate::modaddr::internal::{KEY_TABLE_SHOWN, KEY_TABLES, PAD_AT_REST, PAD_RIGHT_STICK};
+    let title = larp_hle::input::NativePad {
+        right_stick: base + PAD_RIGHT_STICK,
+        at_rest: base + PAD_AT_REST,
+        key_tables: base + KEY_TABLES,
+        key_table_shown: base + KEY_TABLE_SHOWN,
+    };
+    larp_hle::input::install_native(title, |target, hook, original| {
+        // SAFETY: the title's function, its first bytes compared by the caller; the hook has its signature.
+        unsafe { larp_loader::detour_found(target, target + 0x29, hook, original) }.map_err(|e| e.to_string())
+    })
+}
+
 #[cfg(windows)]
 fn run(dir: &Path) {
     // The mod starts only as VISE's plugin. Until VISE calls, this copy
@@ -419,7 +435,7 @@ fn run(dir: &Path) {
         return;
     }
     name_other_copies(RUNS);
-    match larp_hle::input::install(base) {
+    match larp_hle::input::install(base).or_else(|e| native_input(base).map_err(|native| format!("{e}; {native}"))) {
         Ok(()) => {
             if crate::shopphonepage::enable_test_dnd() {
                 larp_hle::input::set_test_call_clock(crate::shopphonepage::test_call_age);

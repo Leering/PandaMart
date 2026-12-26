@@ -595,6 +595,8 @@ pub mod internal {
     pub const INTERIOR_POOL: Addr = Addr::named("INTERIOR_POOL");
     pub const INVENTORIES: Addr = Addr::named("INVENTORIES");
     pub const ITEM_DB: Addr = Addr::named("ITEM_DB");
+    pub const KEY_TABLES: Addr = Addr::named("KEY_TABLES");
+    pub const KEY_TABLE_SHOWN: Addr = Addr::named("KEY_TABLE_SHOWN");
     pub const KIND_CHECK: Addr = Addr::named("KIND_CHECK");
     pub const LABEL_VTABLE: Addr = Addr::named("LABEL_VTABLE");
     pub const LOCK: Addr = Addr::named("LOCK");
@@ -610,6 +612,8 @@ pub mod internal {
     pub const MOD_COMPONENT: Addr = Addr::named("MOD_COMPONENT");
     pub const OBJECT_POOL: Addr = Addr::named("OBJECT_POOL");
     pub const OUTFIT_COLLECTION_REQUEST: Addr = Addr::named("OUTFIT_COLLECTION_REQUEST");
+    pub const PAD_AT_REST: Addr = Addr::named("PAD_AT_REST");
+    pub const PAD_RIGHT_STICK: Addr = Addr::named("PAD_RIGHT_STICK");
     pub const PED_POOL: Addr = Addr::named("PED_POOL");
     pub const PED_RESOLVE: Addr = Addr::named("PED_RESOLVE");
     pub const PHONE_SCRIPT_EVENTS: Addr = Addr::named("PHONE_SCRIPT_EVENTS");

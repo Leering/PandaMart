@@ -13,6 +13,9 @@
 //! VODKA reports the same keyboard action in the mapped pad and the
 //! keyboard device. While PandaMart owns the phone, leave the title
 //! neither copy. Never inspect the keyboard buffer or remap its keys.
+//!
+//! A native port of the title has no GameInput: there the pad and the keys
+//! are taken from the title's own pad object and key table (native.rs).
 
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -22,8 +25,13 @@ use crate::settings::shop::{WalkControls, furniture, pad_walk};
 
 #[cfg(windows)]
 mod gameinput;
+mod keys;
+#[cfg(windows)]
+mod native;
 #[cfg(windows)]
 pub use gameinput::install;
+#[cfg(windows)]
+pub use native::{NativePad, install as install_native};
 #[cfg(target_os = "linux")]
 mod pengvin;
 #[cfg(target_os = "linux")]
@@ -43,7 +51,7 @@ const LEFT_SHOULDER: u32 = 0x400;
 const RIGHT_SHOULDER: u32 = 0x800;
 
 #[cfg(windows)]
-#[derive(Clone, Copy, Default)]
+#[derive(Clone, Copy, Default, PartialEq)]
 #[repr(C)]
 pub struct GamepadState {
     buttons: u32,
@@ -203,8 +211,7 @@ fn give(s: &mut GamepadState, stamp: u64, keys: u32) -> Share {
     }
     let anything = keys != 0 || b != 0 || [s.left_x, s.left_y, s.right_x, s.right_y].iter().any(|v| v.abs() > 0.3) || s.left_trigger > 0.1 || s.right_trigger > 0.1;
     let editor = (b, [s.left_x, s.left_y]);
-    #[cfg(target_os = "linux")]
-    let editor = pengvin::editor_input(editor.0, editor.1);
+    let editor = keys::editor_input(editor.0, editor.1);
     if let Some(buttons) = furniture::poll(editor.0, editor.1, Some(stamp)) {
         s.editor_camera(buttons);
         // Test calls can still ring while the editor owns the pad.

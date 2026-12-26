@@ -151,11 +151,13 @@ fn old_keys_resolve_as_before() {
         before += 1;
     }
     // The keys added since, each named here: the places of the one-object
-    // houses, which were bare numbers in shoponemodel.rs and its parts.
-    const ADDED: [(u32, &str); 13] = [
+    // houses, which were bare numbers in shoponemodel.rs and its parts, and
+    // the pad and keys of a native port.
+    const ADDED: [(u32, &str); 17] = [
         (0xca3370, "Function"), (0x99aad40, "Global"), (0x7455e68, "Global"), (0x76d5c60, "Global"), (0x76d5cd0, "Global"),
         (0xa92e8a0, "Global"), (0xa92e7d0, "Global"), (0x61fffd0, "Vtable"), (0x8420aa0, "Global"), (0xab83ec0, "Global"),
         (0x99a6b48, "Global"), (0x7c21ac8, "Global"), (0x84063d8, "Global"),
+        (0x20cd2b0, "Function"), (0x439edc0, "Function"), (0x9ab17e8, "Global"), (0x9ab1ae8, "Global"),
     ];
     for (key, kind) in ADDED {
         let have = now.get(&key).unwrap_or_else(|| panic!("the added key {key:#x} is not in the table"));

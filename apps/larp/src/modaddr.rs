@@ -305,7 +305,7 @@ mod tests {
             map: modsig::table::ENTRIES.iter().enumerate().map(|(i, e)| (e.legacy as usize, (i, e.legacy as usize))).collect(),
             used: modsig::table::ENTRIES.iter().map(|_| AtomicBool::new(false)).collect(),
         });
-        assert_eq!(modsig::table::ENTRIES.len(), 545);
+        assert_eq!(modsig::table::ENTRIES.len(), 549);
         for e in modsig::table::ENTRIES {
             let a = Addr::named(e.name);
             for table in [None, Some(&None), Some(&full)] {

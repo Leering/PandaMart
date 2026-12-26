@@ -45,6 +45,12 @@ const fn look(name: &'static str, legacy: u32) -> Entry {
     Entry { name, legacy, group: "wardrobe_visual", kind: Kind::Function, how: How::GameBuild(1_794_606_036) }
 }
 
+// Where a native port, which has no GameInput, leaves the pad and the keys for the title
+// (phonemod-hle input\native.rs). Fields and tables were read in this build only.
+const fn native_pad(name: &'static str, legacy: u32, kind: Kind) -> Entry {
+    Entry { name, legacy, group: "native_pad", kind, how: How::GameBuild(1_794_606_036) }
+}
+
 const fn same(a: &str, b: &str) -> bool {
     let (a, b) = (a.as_bytes(), b.as_bytes());
     if a.len() != b.len() {
@@ -834,4 +840,9 @@ pub static ENTRIES: &[Entry] = &[
     one_model("CLASS_SIGNATURES", 0x99a6b48, Kind::Global),
     one_model("TYPE_FILE_STORE", 0x7c21ac8, Kind::Global),
     one_model("RAY_FRAME_RECORDS", 0x84063d8, Kind::Global),
+    // Optional. Without them the shop has no input in a native port.
+    native_pad("PAD_RIGHT_STICK", 0x20cd2b0, Kind::Function),
+    native_pad("PAD_AT_REST", 0x439edc0, Kind::Function),
+    native_pad("KEY_TABLES", 0x9ab17e8, Kind::Global),
+    native_pad("KEY_TABLE_SHOWN", 0x9ab1ae8, Kind::Global),
 ];

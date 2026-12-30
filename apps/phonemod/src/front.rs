@@ -458,9 +458,10 @@ fn run(dir: &Path) {
         let why = format!("the shop did not start; {back} hooks taken back, {stay} stay and pass through");
         // A hook VISE would not place: the player learns whose hook is in
         // the way. Any other failure stays in the log, as before.
-        match crate::viseplugin::hooks_refused() {
-            0 => tracing::warn!("phonemod: off: {why}"),
-            refused => tell_player(&refused_text(crate::shop::holder()), &format!("VISE refused {refused} of the mod's hooks, and {why}")),
+        // (With another mod's hook found first, VISE is not even asked.)
+        match (crate::viseplugin::hooks_refused(), crate::shop::holder()) {
+            (0, None) => tracing::warn!("phonemod: off: {why}"),
+            (refused, _) => tell_player(&refused_text(crate::shop::holder()), &format!("VISE refused {refused} of the mod's hooks, and {why}")),
         }
         return;
     }

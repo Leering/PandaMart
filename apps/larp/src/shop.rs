@@ -652,7 +652,21 @@ pub(crate) fn holder() -> Option<&'static entry_hook::Holder> {
     HOLDER.get()
 }
 
-/// Our hook on PLAYER_PED_ID at `at` was refused. Where another mod's hook
+/// Whether PLAYER_PED_ID at `at` is left to the hook that stands there, for
+/// updates from the spare host. Asked before ours is placed: VISE up to 1.2.1
+/// refused ours then, 1.2.2 puts it on top. On top, the function we take for
+/// the game's own is the other mod's hook, and theirs would run inside every
+/// question of the shop's.
+fn yields(at: usize) -> bool {
+    SPARE_HOST.get().is_some() && held(at)
+}
+
+/// Whether the function at `at` starts with somebody's hook.
+pub(crate) fn held(at: usize) -> bool {
+    entry_hook::holder(at, raw).is_some()
+}
+
+/// Our hook on PLAYER_PED_ID at `at` was not placed. Where another mod's hook
 /// is the cause, the updates may come from the spare host instead; the other
 /// hook stays as it is. None: the shop has no updates and must stay off.
 fn spare_player(at: usize) -> Option<Player> {
@@ -726,8 +740,34 @@ fn step(_name: &'static &'static str) {
     GATE.step(_name);
 }
 
+/// Held while the shop works. The game's functions it calls may lead back to
+/// its own hook: another mod's hook on PLAYER_PED_ID calls PLAYER_PED_ID too.
+/// The parts keep their locks over such calls, so a second pass inside the
+/// first would wait for itself and the game would stand still (2026-12-30,
+/// shopentry's STATE with WorldSmith on VISE 1.2.2).
+struct Working<'a>(&'a AtomicBool);
+
+impl<'a> Working<'a> {
+    /// None: the shop is at work already.
+    fn begin(flag: &'a AtomicBool) -> Option<Self> {
+        (!flag.swap(true, Ordering::Acquire)).then_some(Working(flag))
+    }
+}
+
+impl Drop for Working<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
 /// The shop's work on a script's call, at most as often as each part asks.
 fn work(original: usize) {
+    static WORKING: AtomicBool = AtomicBool::new(false);
+    let Some(_working) = Working::begin(&WORKING) else {
+        static SAID: std::sync::Once = std::sync::Once::new();
+        SAID.call_once(|| tracing::info!("shop: called again from inside its own work (another mod's hook calls PLAYER_PED_ID); such calls are passed through"));
+        return;
+    };
     UPDATED.store(true, Ordering::Relaxed);
     step(&"requests");
     crate::modaddr::tick(IMAGE.load(Ordering::Relaxed), original);
@@ -1223,6 +1263,9 @@ pub(crate) fn install(image: usize, host_player: Option<fn() -> [u64; 2]>) -> bo
     // hooks after PLAYER_PED_ID did not take our hook.
     let mut spare = false;
     let mut refused = 0;
+    // The same functions, where another hook stood before ours. VISE 1.2.2
+    // puts ours on top of it instead of refusing, so this is looked at first.
+    let mut taken = 0;
     if let Some(player) = host_player {
         // The standalone host supplies the update and the current player.
         // Never install a second update source on the same native.
@@ -1233,10 +1276,17 @@ pub(crate) fn install(image: usize, host_player: Option<fn() -> [u64; 2]>) -> bo
         ORIGINAL.store(host_player_adapter as *const () as usize, Ordering::Release);
     } else {
         let at = image + PLAYER_PED_ID;
-        // SAFETY: a native handler of this exact image; the displaced bytes are
-        // found by decoding and refused if they hold or are the target of a
-        // branch; the hook has the handler's signature; no title code runs yet.
-        match unsafe { larp_loader::detour_found(at, at + 0x30, player_ped_id as *const () as usize, &ORIGINAL) } {
+        let before = peek(at, 16);
+        let placed = if yields(at) {
+            Err("another mod's hook is there already".to_owned())
+        } else {
+            // SAFETY: a native handler of this exact image; the displaced bytes are
+            // found by decoding and refused if they hold or are the target of a
+            // branch; the hook has the handler's signature; no title code runs yet.
+            unsafe { larp_loader::detour_found(at, at + 0x30, player_ped_id as *const () as usize, &ORIGINAL) }.map_err(|e| e.to_string())
+        };
+        tracing::info!("shop: PLAYER_PED_ID began with {before} before our hook");
+        match placed {
             Ok(()) => tracing::info!("shop probe: on (LARP_SHOP_PROBE), natives are called inside PLAYER_PED_ID, read only"),
             Err(e) => {
                 tracing::warn!("shop probe: PLAYER_PED_ID at title+{PLAYER_PED_ID:#x} not detoured: {e}");
@@ -1253,6 +1303,7 @@ pub(crate) fn install(image: usize, host_player: Option<fn() -> [u64; 2]>) -> bo
     }
     if shop {
         let at = image + PHONE_LIST;
+        taken += usize::from(held(at));
         // SAFETY: as above, for the native the phone's vehicle app calls
         // once for each row it builds. On Linux prefer PengVIn's chainable
         // stage_entry so other mods (e.g. Garage Lens) can also observe it.
@@ -1286,6 +1337,7 @@ pub(crate) fn install(image: usize, host_player: Option<fn() -> [u64; 2]>) -> bo
         // list (run 65): while the phone is out they are none of those.
         for (n, rva) in KIND_QUESTIONS.into_iter().enumerate() {
             let at = image + rva;
+            taken += usize::from(held(at));
             // SAFETY: as above; three natives of one shape.
             if let Err(e) = unsafe { larp_loader::detour_found(at, at + 0x30, KIND_HOOKS[n] as usize, &KIND_ORIGINALS[n]) } {
                 refused += 1;
@@ -1295,19 +1347,23 @@ pub(crate) fn install(image: usize, host_player: Option<fn() -> [u64; 2]>) -> bo
         // The title's "is this item unlocked for this" question, asked
         // when it processes an add (FUN_142ec3ca0).
         let gate = image + UNLOCK_GATE;
+        taken += usize::from(held(gate));
         // SAFETY: a whole function of the loaded title; the hook has its shape.
         if let Err(e) = unsafe { larp_loader::detour_found(gate, gate + 0x60, unlock_gate as *const () as usize, &UNLOCK_GATE_ORIGINAL) } {
             refused += 1;
             tracing::warn!("shop: the unlock question at title+{UNLOCK_GATE:#x} not detoured: {e}");
         }
         let room = image + ROOM_CHECK;
+        taken += usize::from(held(room));
         // SAFETY: a whole function of the loaded title; the hook has its shape.
         if let Err(e) = unsafe { larp_loader::detour_found(room, room + 0x60, room_check as *const () as usize, &ROOM_CHECK_ORIGINAL) } {
             refused += 1;
             tracing::warn!("shop: the room check at title+{ROOM_CHECK:#x} not detoured: {e}");
         }
-        if spare && !entry_hook::may_start(crate::shoprooms::gym_ready(), refused) {
-            tracing::warn!("shop: no updates from another script host: {refused} functions a shop hooks are taken (exercise natives ours: {}), possibly by a second shop, and two would charge twice", crate::shoprooms::gym_ready());
+        // A function both held and refused counts twice; only zero matters.
+        let refused = refused + taken;
+        if spare && !entry_hook::may_start(crate::shoprooms::gym_alone(), refused) {
+            tracing::warn!("shop: no updates from another script host: {refused} functions a shop hooks are taken (exercise natives ours: {}), possibly by a second shop, and two would charge twice", crate::shoprooms::gym_alone());
             return false;
         }
         // Which phone page shows (shopphonepage.rs).
@@ -3645,6 +3701,32 @@ mod purchase_tests {
         assert!(!menu::phone());
     }
 
+    /// The freeze of 2026-12-30: a part holds its lock and asks the game,
+    /// another mod's hook answers and calls ours again on the same thread.
+    #[test]
+    fn work_called_from_inside_itself_passes_through() {
+        static FLAG: AtomicBool = AtomicBool::new(false);
+        static PART: std::sync::Mutex<u32> = std::sync::Mutex::new(0);
+        fn pass(depth: u32) {
+            let Some(_working) = Working::begin(&FLAG) else { return };
+            let mut part = PART.try_lock().expect("a second pass would wait for itself");
+            *part += 1;
+            if depth < 3 {
+                pass(depth + 1);
+            }
+        }
+        pass(0);
+        assert_eq!(*PART.lock().unwrap(), 1, "the inner calls did nothing");
+        pass(0);
+        assert_eq!(*PART.lock().unwrap(), 2, "the next call works again");
+        // A part that panics must not leave the shop off.
+        assert!(std::panic::catch_unwind(|| {
+            let _working = Working::begin(&FLAG).unwrap();
+            panic!("a part");
+        }).is_err());
+        assert!(Working::begin(&FLAG).is_some());
+    }
+
     /// The one test that touches SPARE_HOST and HOLDER: bytes of our own
     /// stand for PLAYER_PED_ID's entry.
     #[test]
@@ -3655,11 +3737,14 @@ mod purchase_tests {
         }
         let free = [0x56u8, 0x57, 0x53, 0x48, 0x83, 0xec, 0x30, 0x83, 0x79, 0x10, 0, 0x48, 0x89, 0xce, 0x78, 0x37];
         let hooked = [0xe9u8, 0x10, 0, 0, 0, 0xcc, 0xcc, 0x83, 0x79, 0x10, 0, 0x48, 0x89, 0xce, 0x78, 0x37];
+        assert!(!yields(hooked.as_ptr() as usize), "no host offered: ours is tried");
         assert!(spare_player(hooked.as_ptr() as usize).is_none(), "no host offered: the shop stays off");
         offer_spare_host(|| {
             ASKED.fetch_add(1, Ordering::Relaxed);
             Some(player as Player)
         });
+        assert!(yields(hooked.as_ptr() as usize), "ours never goes on top of another hook");
+        assert!(!yields(free.as_ptr() as usize));
         assert!(spare_player(free.as_ptr() as usize).is_none(), "refused for another reason");
         assert_eq!(ASKED.load(Ordering::Relaxed), 0);
         assert_eq!(spare_player(hooked.as_ptr() as usize).unwrap()(), [3, 5]);

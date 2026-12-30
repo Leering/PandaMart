@@ -1102,6 +1102,15 @@ pub(crate) fn gym_ready() -> bool {
     !crate::modaddr::is_off() && GYM_READY.get() == Some(&true)
 }
 
+/// Another hook stood at one of the three before ours (VISE 1.2.2 puts ours
+/// on top of it instead of refusing).
+static GYM_SHARED: AtomicBool = AtomicBool::new(false);
+
+/// Ready, and nobody else had hooked the three: no second shop has them.
+pub(crate) fn gym_alone() -> bool {
+    gym_ready() && !GYM_SHARED.load(Ordering::Relaxed)
+}
+
 pub(crate) fn gym_unavailable(group: &str) -> bool {
     matches!(group, "workout:kettlebell" | "workout:kettlebell2" | "workout:treadmill" | "workout:bench" | "ship:gym")
         && !gym_ready()
@@ -1123,6 +1132,9 @@ pub(crate) fn install_gym(image: usize) {
         }
         for (slot, (rva, hook, name)) in hooks.iter().enumerate() {
             let at = image + *rva;
+            if crate::shop::held(at) {
+                GYM_SHARED.store(true, Ordering::Relaxed);
+            }
             // SAFETY: resolved native with its original ABI. The loader
             // verifies that the displaced code can be moved.
             match unsafe { larp_loader::detour_found(at, at + 0x30, *hook as *const () as usize, &PIN_ORIGINAL[slot]) } {

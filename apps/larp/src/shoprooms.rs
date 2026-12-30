@@ -1098,7 +1098,7 @@ fn gym_piece(model: u64) -> bool {
 // A partial install must never tell the gym script that a handle is ready.
 static GYM_READY: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
 
-fn gym_ready() -> bool {
+pub(crate) fn gym_ready() -> bool {
     !crate::modaddr::is_off() && GYM_READY.get() == Some(&true)
 }
 

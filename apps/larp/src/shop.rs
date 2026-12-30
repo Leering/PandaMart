@@ -618,7 +618,53 @@ pub(crate) unsafe fn call(at: usize, args: &[u64]) -> [u64; 4] {
 
 // Standalone ViceHook owns this callback on Windows. Keeping its API in
 // the DLL front end leaves the built-in loader and PengVIn independent.
-static HOST_PLAYER: std::sync::OnceLock<fn() -> [u64; 2]> = std::sync::OnceLock::new();
+static HOST_PLAYER: std::sync::OnceLock<Player> = std::sync::OnceLock::new();
+
+/// Gives the current player's two-cell handle.
+type Player = fn() -> [u64; 2];
+
+/// Finds another script host for the updates. Asked only when somebody else
+/// holds PLAYER_PED_ID; it may take its time to answer.
+type SpareHost = fn() -> Option<Player>;
+static SPARE_HOST: std::sync::OnceLock<SpareHost> = std::sync::OnceLock::new();
+/// The shop is ready and the spare host has to call `host_tick`.
+static WANTS_HOST: AtomicBool = AtomicBool::new(false);
+/// Whose hook stands at PLAYER_PED_ID, when ours was refused for it.
+static HOLDER: std::sync::OnceLock<entry_hook::Holder> = std::sync::OnceLock::new();
+/// Set by the first update. Until then the menu must not open: nobody would
+/// answer it or close it again.
+static UPDATED: AtomicBool = AtomicBool::new(false);
+
+#[allow(dead_code)] // The DLL's front end only.
+pub(crate) fn offer_spare_host(ask: SpareHost) {
+    let _ = SPARE_HOST.set(ask);
+}
+
+/// After `install`: whether the spare host was taken and must begin now.
+#[allow(dead_code)] // The DLL's front end only.
+pub(crate) fn wants_host() -> bool {
+    WANTS_HOST.load(Ordering::Acquire)
+}
+
+/// After `install`: whose hook kept ours off PLAYER_PED_ID, if one did.
+#[allow(dead_code)] // The DLL's front end only.
+pub(crate) fn holder() -> Option<&'static entry_hook::Holder> {
+    HOLDER.get()
+}
+
+/// Our hook on PLAYER_PED_ID at `at` was refused. Where another mod's hook
+/// is the cause, the updates may come from the spare host instead; the other
+/// hook stays as it is. None: the shop has no updates and must stay off.
+fn spare_player(at: usize) -> Option<Player> {
+    let holder = entry_hook::holder(at, raw)?;
+    tracing::warn!("shop: another mod hooks PLAYER_PED_ID already ({}): {}", holder.module.as_deref().unwrap_or("its file is not known"), peek(at, 16));
+    let _ = HOLDER.set(holder);
+    let player = SPARE_HOST.get().and_then(|ask| ask());
+    if player.is_none() {
+        tracing::warn!("shop: no other script host is available: no updates");
+    }
+    player
+}
 
 extern "win64" fn host_player_adapter(context: *mut Context) {
     let Some(player) = HOST_PLAYER.get() else { return };
@@ -682,6 +728,7 @@ fn step(_name: &'static &'static str) {
 
 /// The shop's work on a script's call, at most as often as each part asks.
 fn work(original: usize) {
+    UPDATED.store(true, Ordering::Relaxed);
     step(&"requests");
     crate::modaddr::tick(IMAGE.load(Ordering::Relaxed), original);
     buy_from_environment();
@@ -1172,6 +1219,10 @@ pub(crate) fn install(image: usize, host_player: Option<fn() -> [u64; 2]>) -> bo
         crate::shopphone::install();
     }
     IMAGE.store(image, Ordering::Relaxed);
+    // The spare host gives the updates; how many of the functions a shop
+    // hooks after PLAYER_PED_ID did not take our hook.
+    let mut spare = false;
+    let mut refused = 0;
     if let Some(player) = host_player {
         // The standalone host supplies the update and the current player.
         // Never install a second update source on the same native.
@@ -1189,7 +1240,14 @@ pub(crate) fn install(image: usize, host_player: Option<fn() -> [u64; 2]>) -> bo
             Ok(()) => tracing::info!("shop probe: on (LARP_SHOP_PROBE), natives are called inside PLAYER_PED_ID, read only"),
             Err(e) => {
                 tracing::warn!("shop probe: PLAYER_PED_ID at title+{PLAYER_PED_ID:#x} not detoured: {e}");
-                return false;
+                // Our hook is not there, so the spare host is the one source.
+                let Some(player) = spare_player(at) else { return false };
+                if HOST_PLAYER.set(player).is_err() {
+                    tracing::warn!("shop: duplicate script host");
+                    return false;
+                }
+                ORIGINAL.store(host_player_adapter as *const () as usize, Ordering::Release);
+                spare = true;
             }
         }
     }
@@ -1219,7 +1277,10 @@ pub(crate) fn install(image: usize, host_player: Option<fn() -> [u64; 2]>) -> bo
         };
         match phone_list_res {
             Ok(()) => tracing::info!("shop: the phone's vehicle app is watched (Y opens the shop while it shows)"),
-            Err(e) => tracing::warn!("shop: the phone's list native at title+{PHONE_LIST:#x} not detoured: {e}"),
+            Err(e) => {
+                refused += 1;
+                tracing::warn!("shop: the phone's list native at title+{PHONE_LIST:#x} not detoured: {e}");
+            }
         }
         // The vehicle app leaves boats, helicopters and planes out of its
         // list (run 65): while the phone is out they are none of those.
@@ -1227,6 +1288,7 @@ pub(crate) fn install(image: usize, host_player: Option<fn() -> [u64; 2]>) -> bo
             let at = image + rva;
             // SAFETY: as above; three natives of one shape.
             if let Err(e) = unsafe { larp_loader::detour_found(at, at + 0x30, KIND_HOOKS[n] as usize, &KIND_ORIGINALS[n]) } {
+                refused += 1;
                 tracing::warn!("shop: the model question at title+{rva:#x} not detoured: {e}");
             }
         }
@@ -1235,12 +1297,18 @@ pub(crate) fn install(image: usize, host_player: Option<fn() -> [u64; 2]>) -> bo
         let gate = image + UNLOCK_GATE;
         // SAFETY: a whole function of the loaded title; the hook has its shape.
         if let Err(e) = unsafe { larp_loader::detour_found(gate, gate + 0x60, unlock_gate as *const () as usize, &UNLOCK_GATE_ORIGINAL) } {
+            refused += 1;
             tracing::warn!("shop: the unlock question at title+{UNLOCK_GATE:#x} not detoured: {e}");
         }
         let room = image + ROOM_CHECK;
         // SAFETY: a whole function of the loaded title; the hook has its shape.
         if let Err(e) = unsafe { larp_loader::detour_found(room, room + 0x60, room_check as *const () as usize, &ROOM_CHECK_ORIGINAL) } {
+            refused += 1;
             tracing::warn!("shop: the room check at title+{ROOM_CHECK:#x} not detoured: {e}");
+        }
+        if spare && !entry_hook::may_start(crate::shoprooms::gym_ready(), refused) {
+            tracing::warn!("shop: no updates from another script host: {refused} functions a shop hooks are taken (exercise natives ours: {}), possibly by a second shop, and two would charge twice", crate::shoprooms::gym_ready());
+            return false;
         }
         // Which phone page shows (shopphonepage.rs).
         if crate::shopphonepage::share_with_vise() {
@@ -1258,6 +1326,10 @@ pub(crate) fn install(image: usize, host_player: Option<fn() -> [u64; 2]>) -> bo
     // The floors of a drawn house as models. The rest is for measuring runs.
     #[cfg(windows)]
     crate::shoprooms::onemodel::install(image);
+    if spare {
+        WANTS_HOST.store(true, Ordering::Release);
+        tracing::info!("shop: updates come from another script host; the other hook on PLAYER_PED_ID is left as it is");
+    }
     if std::env::var_os("LARP_SHOP_SPAWN").is_none() {
         return true;
     }
@@ -1391,6 +1463,9 @@ pub(crate) unsafe fn data_of(image: usize, inventory: u32, guid: [u32; 4]) -> Op
     unsafe { vehicle_data(image, inventory, guid) }.filter(|d| d[5] as u32 != 0)
 }
 
+#[path = "shopentryhook.rs"]
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(crate) mod entry_hook;
 #[path = "shopregistration.rs"]
 pub(crate) mod registration;
 #[path = "shopremoval.rs"]
@@ -2603,7 +2678,7 @@ fn record_phone_list_row(model: u32) {
             tracing::info!("shop: My Vehicles row {} model {model:#010x}", rows.1.len() - 1);
         }
     }
-    if PHONE_AT.swap(now.max(1), Ordering::Relaxed) == 0 {
+    if UPDATED.load(Ordering::Relaxed) && PHONE_AT.swap(now.max(1), Ordering::Relaxed) == 0 {
         tracing::info!("shop: the phone's vehicle app opened");
         menu::set_phone(true);
     }
@@ -3560,6 +3635,37 @@ fn unlock_probe(now: u64) {
 #[cfg(test)]
 mod purchase_tests {
     use super::*;
+
+    #[test]
+    fn a_shop_without_updates_does_not_offer_its_menu() {
+        // No test runs the work, so this is a start that was broken off.
+        assert!(!UPDATED.load(Ordering::Relaxed));
+        record_phone_list_row(1);
+        assert_eq!(PHONE_AT.load(Ordering::Relaxed), 0);
+        assert!(!menu::phone());
+    }
+
+    /// The one test that touches SPARE_HOST and HOLDER: bytes of our own
+    /// stand for PLAYER_PED_ID's entry.
+    #[test]
+    fn a_spare_host_is_asked_only_when_another_hook_holds_the_entry() {
+        static ASKED: AtomicU32 = AtomicU32::new(0);
+        fn player() -> [u64; 2] {
+            [3, 5]
+        }
+        let free = [0x56u8, 0x57, 0x53, 0x48, 0x83, 0xec, 0x30, 0x83, 0x79, 0x10, 0, 0x48, 0x89, 0xce, 0x78, 0x37];
+        let hooked = [0xe9u8, 0x10, 0, 0, 0, 0xcc, 0xcc, 0x83, 0x79, 0x10, 0, 0x48, 0x89, 0xce, 0x78, 0x37];
+        assert!(spare_player(hooked.as_ptr() as usize).is_none(), "no host offered: the shop stays off");
+        offer_spare_host(|| {
+            ASKED.fetch_add(1, Ordering::Relaxed);
+            Some(player as Player)
+        });
+        assert!(spare_player(free.as_ptr() as usize).is_none(), "refused for another reason");
+        assert_eq!(ASKED.load(Ordering::Relaxed), 0);
+        assert_eq!(spare_player(hooked.as_ptr() as usize).unwrap()(), [3, 5]);
+        assert_eq!(ASKED.load(Ordering::Relaxed), 1);
+        assert!(holder().is_some());
+    }
 
     #[test]
     fn unavailable_hull_is_blocked_before_payment_and_garage_add() {

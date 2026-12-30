@@ -126,6 +126,19 @@ pub(crate) mod texts {
     pub const NO_VISE: &str = "PandaMart is off. It needs VISE 0.9.8 or newer. Install it and start the game again.";
     pub const NO_FIT: &str = "PandaMart is off. The installed VISE does not fit this PandaMart. Update both. Your homes, money and businesses stay in your save.";
     pub const WRONG_FOLDER: &str = "PandaMart is off. Its file is in the wrong folder. Move it to VISE's plugins folder and start the game again.";
+    pub const HOOK_REFUSED: &str = "PandaMart is off. VISE could not place one of PandaMart's hooks in the game. vise.log says why. Your homes, money and businesses stay in your save.";
+}
+
+/// The text when VISE would not place a hook. The VISE is the right one then:
+/// `holder` is the other mod's hook found in its place, if there is one.
+#[cfg(windows)]
+fn refused_text(holder: Option<&crate::shop::entry_hook::Holder>) -> String {
+    let Some(holder) = holder else { return texts::HOOK_REFUSED.to_owned() };
+    let (who, what) = match &holder.module {
+        Some(name) => (name.clone(), format!("Turn {name} off")),
+        None => ("Another mod".to_owned(), "Turn your other mods off one by one to find it".to_owned()),
+    };
+    format!("PandaMart is off. {who} already hooks a game function that PandaMart needs. {what} and start the game again. Your homes, money and businesses stay in your save.")
 }
 
 /// The text and the reason for a copy that VISE has not called `after`
@@ -150,7 +163,7 @@ fn uncalled(core: Option<&Path>, own: Option<&Path>, file: &str, after: u64) -> 
 /// Shows `text` to the player in a message box of its own thread, once per
 /// game start whatever the text, and writes it to the log with `why`.
 #[cfg(windows)]
-fn tell_player(text: &'static str, why: &str) {
+fn tell_player(text: &str, why: &str) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{MB_ICONWARNING, MB_OK, MB_SETFOREGROUND, MB_TOPMOST, MessageBoxW};
     static TOLD: std::sync::Once = std::sync::Once::new();
     // Our automated runs set LARP_TEST_DND=1: no window may come up in
@@ -160,11 +173,12 @@ fn tell_player(text: &'static str, why: &str) {
         return;
     }
     tracing::warn!("phonemod: off: {why}. Shown to the player: {text}");
+    let text = text.to_owned();
     TOLD.call_once(|| {
         // The player can close the box at any time; the game does not wait for it.
         let shown = std::thread::Builder::new().name("PandaMart notice".into()).spawn(move || {
             let wide = |t: &str| t.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
-            let (body, title) = (wide(text), wide("PandaMart"));
+            let (body, title) = (wide(&text), wide("PandaMart"));
             // SAFETY: both strings are terminated and live for the whole call.
             let result = unsafe { MessageBoxW(std::ptr::null_mut(), body.as_ptr(), title.as_ptr(), MB_OK | MB_ICONWARNING | MB_SETFOREGROUND | MB_TOPMOST) };
             if result == 0 {
@@ -442,11 +456,11 @@ fn run(dir: &Path) {
         crate::modaddr::refuse_all();
         let (back, stay) = crate::viseplugin::unhook_all();
         let why = format!("the shop did not start; {back} hooks taken back, {stay} stay and pass through");
-        // A hook VISE would not place is a VISE that does not fit; any
-        // other failure stays in the log, as before.
+        // A hook VISE would not place: the player learns whose hook is in
+        // the way. Any other failure stays in the log, as before.
         match crate::viseplugin::hooks_refused() {
             0 => tracing::warn!("phonemod: off: {why}"),
-            refused => tell_player(texts::NO_FIT, &format!("VISE refused {refused} of the mod's hooks, and {why}")),
+            refused => tell_player(&refused_text(crate::shop::holder()), &format!("VISE refused {refused} of the mod's hooks, and {why}")),
         }
         return;
     }
@@ -530,6 +544,22 @@ pub fn start(dir: &Path, data: &Path, base: usize) -> bool {
 #[cfg(all(test, windows))]
 mod tests {
     use super::*;
+
+    /// A refused hook is no version that does not fit, and the text must not
+    /// send the player to update (issues #36 to #48).
+    #[test]
+    fn a_refused_hook_names_its_cause_and_not_a_version() {
+        use crate::shop::entry_hook::Holder;
+        let named = refused_text(Some(&Holder { module: Some("trainer.dll".into()) }));
+        assert!(named.contains("trainer.dll already hooks") && named.contains("Turn trainer.dll off"), "{named}");
+        let unnamed = refused_text(Some(&Holder { module: None }));
+        assert!(unnamed.contains("Another mod already hooks"), "{unnamed}");
+        let other = refused_text(None);
+        assert!(other.contains("vise.log"), "{other}");
+        for text in [named, unnamed, other] {
+            assert!(!text.contains("Update") && !text.contains("does not fit"), "{text}");
+        }
+    }
 
     /// A copy that VISE has not called: without VISE the player is told to
     /// install it, with the file outside VISE's plugins folder where it

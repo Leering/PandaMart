@@ -2,7 +2,7 @@
 use std::path::{Path, PathBuf};
 use std::ptr::null_mut;
 use std::sync::{Once, OnceLock};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use windows_sys::Win32::Foundation::{FreeLibrary, HMODULE};
@@ -24,6 +24,12 @@ fn is_vicehook(path: &Path) -> bool {
 }
 
 fn standalone() -> Option<(PathBuf, Module)> {
+    loaded(false)
+}
+
+/// The loaded ViceHook.dll that is VISE's compatibility bridge (`bridge`), or
+/// the one that is not.
+fn loaded(bridge: bool) -> Option<(PathBuf, Module)> {
     // The common case needs no enumeration. A positive basename lookup alone
     // is ambiguous: VISE can load a second DLL with exactly the same name.
     // SAFETY: static terminated name, borrowed handle used only for a null check.
@@ -69,7 +75,7 @@ fn standalone() -> Option<(PathBuf, Module)> {
         }
         let host = Module(held);
         // SAFETY: the module reference lives until dropped or registered.
-        if held == module && unsafe { GetProcAddress(held, s!("vise_compat_vicehook_init")) }.is_none() {
+        if held == module && unsafe { GetProcAddress(held, s!("vise_compat_vicehook_init")) }.is_some() == bridge {
             return Some((path, host));
         }
     }
@@ -77,12 +83,16 @@ fn standalone() -> Option<(PathBuf, Module)> {
 }
 
 // Standalone ViceHook script API adapted from Solilord's PandaMart PR #2.
-// VISE's compatibility shim is deliberately excluded by standalone().
+// VISE's compatibility shim is deliberately excluded by standalone(). It
+// carries the same script API for the mods VISE runs, and is asked for only
+// when another mod's hook keeps ours off PLAYER_PED_ID (after
+// tiitheflii-gif's PandaMart PR #31).
 type Register = unsafe extern "C" fn(HMODULE, extern "C" fn());
 type Wait = unsafe extern "C" fn(u32);
 type Init = unsafe extern "C" fn(u64);
 type Call = unsafe extern "C" fn() -> *const u64;
 
+#[derive(Clone, Copy)]
 struct Api {
     wait: Wait,
     init: Init,
@@ -92,6 +102,10 @@ struct Api {
 const PLAYER_PED_ID: u64 = crate::modaddr::vise::PLAYER::PLAYER_PED_ID.id();
 static API: OnceLock<Api> = OnceLock::new();
 static FIRST_UPDATE: AtomicBool = AtomicBool::new(false);
+/// VISE's bridge, once the shop has asked for it.
+static BRIDGE: OnceLock<(Register, Api)> = OnceLock::new();
+/// VISE may load its bridge after it loads us.
+const BRIDGE_WAIT: Duration = Duration::from_secs(60);
 
 struct Module(HMODULE);
 
@@ -113,14 +127,37 @@ fn player() -> [u64; 2] {
     }
 }
 
+/// Which start of the script gives the updates. A host may start it again
+/// after ending the first one without a word, or twice by mistake: only the
+/// newest works, so there is never a second update beside the first.
+struct Starts(AtomicU64);
+
+impl Starts {
+    fn enter(&self) -> u64 {
+        self.0.fetch_add(1, Ordering::AcqRel) + 1
+    }
+
+    fn turn(&self, mine: u64, update: impl FnOnce()) {
+        if self.0.load(Ordering::Acquire) == mine {
+            update();
+        }
+    }
+}
+
+static STARTS: Starts = Starts(AtomicU64::new(0));
+
 extern "C" fn script() {
     let Some(api) = API.get() else { return };
+    let mine = STARTS.enter();
+    tracing::info!("ViceHook: PandaMart script start {mine}");
     loop {
-        crate::shop::host_tick();
-        if !FIRST_UPDATE.load(Ordering::Relaxed) {
-            FIRST_UPDATE.store(true, Ordering::Release);
-            tracing::info!("ViceHook: first PandaMart update completed");
-        }
+        STARTS.turn(mine, || {
+            crate::shop::host_tick();
+            if !FIRST_UPDATE.load(Ordering::Relaxed) {
+                FIRST_UPDATE.store(true, Ordering::Release);
+                tracing::info!("ViceHook: first PandaMart update completed");
+            }
+        });
         // SAFETY: yield from the script fiber, once per update.
         unsafe { (api.wait)(0) };
     }
@@ -176,9 +213,63 @@ pub(super) fn check_api() {
     }
 }
 
+/// The shop's spare host: VISE's bridge with a complete script API. Only
+/// looks for it; `start_on_bridge` registers the script.
+fn ask_bridge() -> Option<fn() -> [u64; 2]> {
+    let start = Instant::now();
+    let host = loop {
+        if let Some((_, host)) = loaded(true) {
+            break host;
+        }
+        if start.elapsed() >= BRIDGE_WAIT {
+            tracing::warn!("ViceHook: VISE's compatibility bridge was not loaded within {} s", BRIDGE_WAIT.as_secs());
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(250));
+    };
+    let Some(found) = exports(&host) else {
+        tracing::warn!("ViceHook: VISE's compatibility bridge has no complete script API");
+        return None;
+    };
+    if BRIDGE.set(found).is_err() {
+        return None;
+    }
+    // Keep our reference as long as the callback can call the bridge.
+    std::mem::forget(host);
+    tracing::info!("ViceHook: VISE's compatibility bridge has the script API");
+    Some(player)
+}
+
+fn start_on_bridge() -> bool {
+    let Some(&(register, api)) = BRIDGE.get() else { return false };
+    let Some(module) = pin() else { return false };
+    if API.set(api).is_err() {
+        return false;
+    }
+    if let Err(error) = monitor_start() {
+        tracing::warn!("ViceHook: could not monitor script startup: {error}");
+        return false;
+    }
+    tracing::info!("ViceHook: requesting PandaMart script updates through VISE's bridge");
+    // SAFETY: our module is pinned and both API and shop are initialized.
+    unsafe { register(module, script) };
+    true
+}
+
+/// Our own module, kept loaded: the registered script stays for the lifetime
+/// of this process.
+fn pin() -> Option<HMODULE> {
+    let mut module = null_mut();
+    // SAFETY: FROM_ADDRESS identifies the owner of the function pointer.
+    let ok = unsafe { GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
+        script as *const () as *const u16, &mut module) };
+    (ok != 0).then_some(module)
+}
+
 pub(super) fn install(base: usize) -> bool {
     let Some((_, host)) = standalone() else {
-        let ok = crate::shop::install(base, None);
+        crate::shop::offer_spare_host(ask_bridge);
+        let ok = crate::shop::install(base, None) && (!crate::shop::wants_host() || start_on_bridge());
         // Also catch a standalone copy loaded during installation.
         warn_if_loaded();
         return ok;
@@ -188,14 +279,10 @@ pub(super) fn install(base: usize) -> bool {
         warn_if_loaded();
         return false;
     };
-    let mut module = null_mut();
-    // SAFETY: FROM_ADDRESS identifies the owner of the function pointer.
-    // Its script remains registered for the lifetime of this process.
-    if unsafe { GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_PIN,
-        script as *const () as *const u16, &mut module) } == 0 {
+    let Some(module) = pin() else {
         warn_if_loaded();
         return false;
-    }
+    };
     if API.set(api).is_err() || !crate::shop::install(base, Some(player)) {
         warn_if_loaded();
         return false;
@@ -247,6 +334,31 @@ pub(super) fn warn_if_loaded() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A host with two starts of the script: every round one update, always
+    /// the newest start's, and none for a start that never entered.
+    #[test]
+    fn a_second_script_start_takes_over_and_never_doubles_the_updates() {
+        let starts = Starts(AtomicU64::new(0));
+        let updates = std::cell::RefCell::new(Vec::new());
+        let round = |scripts: &[u64]| {
+            for &mine in scripts {
+                starts.turn(mine, || updates.borrow_mut().push(mine));
+            }
+        };
+        round(&[1]);
+        assert!(updates.borrow().is_empty(), "not started");
+        let first = starts.enter();
+        round(&[first]);
+        round(&[first]);
+        assert_eq!(updates.take(), [first, first]);
+        let second = starts.enter();
+        round(&[first, second]);
+        round(&[second, first]);
+        // The first one ended by the host: the second goes on alone.
+        round(&[second]);
+        assert_eq!(updates.take(), [second; 3]);
+    }
 
     #[test]
     fn registration_alone_cannot_silence_startup_failure() {

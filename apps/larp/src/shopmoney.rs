@@ -543,6 +543,20 @@ impl Purse {
             .or_else(|| self.wallet_only().filter(|w| w.count == WALLET_CAP && !full.contains(&(w.parent, w.slot))))
     }
 
+    /// Where the $1 change of a part of `amount` from `payer` goes: back beside
+    /// the payer, where the debit has just made room. Sent to another account
+    /// at the title's limit, the whole part is refused (code 0xc9ba8f18) and
+    /// a good payer is skipped. An edited stack, or one still at its limit
+    /// after the debit, gives its change to another account as before.
+    fn change_into(&self, payer: &Item, amount: i64, full: &[Place]) -> Option<Item> {
+        let id = self.ids.iter().find(|x| x.0 == payer.parent).map_or(0, |x| x.1);
+        let room = cap_of(id).is_none_or(|most| self.account_total(payer) - amount - 1 < most);
+        if room && !self.crowded(payer) && !full.contains(&(payer.parent, payer.slot)) {
+            return Some(*payer);
+        }
+        self.give_into(full)
+    }
+
     /// What account `c`'s place holds in all.
     fn account_total(&self, c: &Item) -> i64 {
         self.mine.iter().filter(|m| m.parent == c.parent && m.slot == c.slot).map(|m| m.count).sum()
@@ -1700,8 +1714,6 @@ unsafe fn next_part(image: usize, inventory: u32, remaining: i64, tries: &mut u3
             p.mine.retain(|c| c.guid != reserved.guid);
             p.into.retain(|c| c.guid != reserved.guid);
         }
-        let into = p.give_into(full).ok_or(UNAVAILABLE)?;
-        let place = (into.parent, into.slot);
         let frozen = FROZEN.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let takes = TAKES.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let edited = |c: &Item| p.crowded(c);
@@ -1728,8 +1740,9 @@ unsafe fn next_part(image: usize, inventory: u32, remaining: i64, tries: &mut u3
             // own: the paying stack keeps 1 (an emptied stack is deleted by
             // the title, run 116).
             let amount = remaining.min(c.count - 2);
+            let into = p.change_into(&c, amount, full).ok_or(UNAVAILABLE)?;
             let r = charge_request(image, inventory, amount as u32, Some(into), c.guid)?;
-            Ok((r, c, amount, place))
+            Ok((r, c, amount, (into.parent, into.slot)))
         };
         // 1. Ask the inventory which stack owns a shared slot before
         // guessing from enumeration order. A remembered payer may since
@@ -1764,10 +1777,11 @@ unsafe fn next_part(image: usize, inventory: u32, remaining: i64, tries: &mut u3
             //    refused, run 116).
             if p.pocket - 2 >= remaining && !skip.contains(&p.wallet.unwrap_or_default()) {
                 let w = p.mine.iter().copied().find(|c| Some(c.guid) == p.wallet).expect("the wallet is among his stacks");
+                let into = p.give_into(full).ok_or(UNAVAILABLE)?;
                 let at = CHARGE_AMOUNT_AT.load(Ordering::Relaxed);
                 *(at as *mut u32) = remaining as u32 + 1;
                 let r = cash_request(image, inventory, 1, CHARGE_KEY, Some(into), &[])?;
-                return Ok((r, w, remaining, place));
+                return Ok((r, w, remaining, (into.parent, into.slot)));
             }
             // A title refusal is not proof the player is short. The phone
             // displays the bank total, including stacks the game can refuse.
@@ -1783,6 +1797,10 @@ unsafe fn next_part(image: usize, inventory: u32, remaining: i64, tries: &mut u3
             );
             return Err(shortfall(remaining, have).unwrap_or_else(|| UNAVAILABLE.into()));
         };
+        // Nothing is moved for a part whose change has nowhere to go.
+        if p.change_into(&to, 0, full).is_none() {
+            return Err(UNAVAILABLE.into());
+        }
         let want = room(&to).min((remaining + 2 - to.count).max(1));
         let moved = move_value(image, inventory, &to, to.count + room(&to) + 1, &sources, want.max(1));
         if moved == 0 {
@@ -2485,6 +2503,48 @@ mod payment_tests {
         assert_eq!(p.give_into(&full[..1]).unwrap().guid, b.guid);
         assert!(p.give_into(&full).is_none());
         assert_eq!(p.give_into(&[]).unwrap().guid, a.guid);
+    }
+
+    /// A save with BuckMe, a full $15,000 account (26457c8e) and a full
+    /// $85,000 one: $220,529 shown, and a $180,000 business was refused.
+    #[test]
+    fn change_goes_back_beside_the_payer() {
+        let buckme = cash(1, 120_529);
+        let small = cash(2, 15_000);
+        let primary = cash(3, 85_000);
+        let mut p = purse_for(vec![buckme, small, primary]);
+        p.ids = vec![(buckme.parent, buckme::ID), (small.parent, 0x2645_7c8e), (primary.parent, PRIMARY)];
+        p.into = vec![buckme, primary, small];
+        // Every part's change returns to its own payer, never to the full account.
+        let (mut left, mut skip) = (180_000, vec![]);
+        while left > 0 {
+            let payer = p.payers(&[], &[], &skip)[0];
+            let amount = left.min(payer.count - 2);
+            assert_eq!(p.change_into(&payer, amount, &[]).unwrap().guid, payer.guid);
+            p.mine.iter_mut().find(|c| c.guid == payer.guid).unwrap().count -= amount;
+            left -= amount;
+            skip.push(payer.guid);
+        }
+        assert_eq!(p.mine.iter().map(|c| c.count).collect::<Vec<_>>(), [2, 15_000, 25_527]);
+    }
+
+    #[test]
+    fn change_goes_elsewhere_when_the_payer_has_no_room() {
+        let over = cash(1, 7_000_000);
+        let other = cash(2, 50_000);
+        let mut p = purse_for(vec![over, other]);
+        p.ids = vec![(over.parent, PRIMARY), (other.parent, 0x6ab8_1283)];
+        p.into = vec![over, other];
+        // Still over its limit after a small debit, and room after a large one.
+        assert_eq!(p.change_into(&over, 1_000, &[]).unwrap().guid, other.guid);
+        assert_eq!(p.change_into(&over, 6_950_000, &[]).unwrap().guid, over.guid);
+        // The title said this place was full: another one for this payment.
+        let place = (other.parent, other.slot);
+        assert_eq!(p.change_into(&other, 100, &[]).unwrap().guid, other.guid);
+        assert!(p.change_into(&other, 100, &[place]).is_none());
+        // Edited stacks keep giving their change to an ordinary account.
+        p.crowded = vec![(over.parent, over.slot)];
+        assert_eq!(p.change_into(&over, 6_950_000, &[]).unwrap().guid, other.guid);
     }
 
     fn logged_save() -> (Vec<Item>, Purse) {

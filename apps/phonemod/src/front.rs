@@ -425,6 +425,9 @@ fn run(dir: &Path) {
                 larp_hle::input::set_test_call_clock(crate::shopphonepage::test_call_age);
             }
         }
+        Err(e) if crate::viseplugin::native_input::activate(base) => {
+            tracing::info!("phonemod: input: {e}; VODKA Native phone controls enabled through VISE");
+        }
         Err(e) => tracing::warn!("phonemod: input: {e}; the shop page cannot be opened from the pad"),
     }
     if let Ok(d) = std::env::var("PHONEMOD_PANEL_DUMP") {

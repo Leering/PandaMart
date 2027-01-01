@@ -1102,8 +1102,21 @@ fn moved(at: usize, n: usize, act: u32) -> usize {
 }
 
 fn act_on(act: u32) {
-    let action = with(|a| a.pandakea.as_mut().map(|browser| browser.act(act, &shop::furniture::store())));
+    let action = with(|a| {
+        let browser = a.pandakea.as_mut()?;
+        a.notice = None;
+        Some(browser.act(act, &shop::furniture::store()))
+    });
     if let Some(action) = action {
+        if matches!(action, pandakea::Action::Edit(_) | pandakea::Action::Preview(..))
+            && let Some(message) = shop::editor_unavailable()
+        {
+            with(|a| {
+                a.notice = Some((tr(message), Instant::now()));
+                a.notice_refused = true;
+            });
+            return;
+        }
         if !shop::vise_blocked() && action.execute() { close(); }
         return;
     }
@@ -1187,7 +1200,10 @@ fn act_on(act: u32) {
                 if act & (UP | DOWN) != 0 && !live.is_empty() {
                     a.item_at = moved(a.item_at, live.len(), act & (UP | DOWN));
                 } else if act & CONFIRM != 0 && live.get(a.item_at).is_some_and(|x| x.target == Target::Furniture) {
-                    if act & BACK == 0 {
+                    if let Some(message) = shop::editor_unavailable() {
+                        a.notice = Some((tr(message), Instant::now()));
+                        a.notice_refused = true;
+                    } else if act & BACK == 0 {
                         shop::furniture::request(a.item);
                         close_now = true;
                     }
@@ -1283,7 +1299,15 @@ fn redraw() {
     if with(|a| a.open && a.pandakea.is_some()) {
         let store = shop::furniture::store();
         let cash = shop::money_now().map(|m| money(m.max(0) as u64));
-        let page = with(|a| a.pandakea.as_mut().map(|browser| browser.page(&store, cash)));
+        let page = with(|a| {
+            let mut page = a.pandakea.as_mut()?.page(&store, cash);
+            // Pandakea uses the notice line for the product description.
+            if a.notice_refused && let Some((text, _)) = &a.notice {
+                page.notice = Some(text.clone());
+                page.notice_refused = true;
+            }
+            Some(page)
+        });
         if let Some(page) = page {
             if let Some(row) = page.chosen.and_then(|i| page.rows.get(i)) {
                 *AT.lock().unwrap_or_else(|e| e.into_inner()) = row.label.clone();

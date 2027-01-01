@@ -155,6 +155,28 @@ fn menu() -> std::sync::MutexGuard<'static, Menu> {
     MENU.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// Native only polls an active VISE page. A close, other app, editor or
+/// focus change can therefore prevent GameInput's usual final release.
+#[cfg(windows)]
+pub fn native_phone_active() -> bool {
+    shop::phone_page_open() && shop::vise_managed() && !shop::vise_blocked()
+        && shop::screen() == shop::Screen::Home && !shop::furniture::capturing()
+}
+
+#[cfg(windows)]
+pub fn release_native_phone() {
+    let mut m = menu();
+    m.held = 0;
+    m.closing = 0;
+    m.swallow = false;
+    m.sure = false;
+    m.repeat = None;
+    m.phone_reads = PhoneReads::default();
+    PHONE_KEYS.store(false, std::sync::atomic::Ordering::Release);
+    shop::note_y(false);
+    shop::note_b(false);
+}
+
 /// Drawn again if the page shows (the purchase's line changed).
 pub fn refresh() {
     let m = menu();
@@ -464,6 +486,11 @@ fn act_on(m: &mut Menu, act: u32) {
         && let Some(&e) = m.at.checked_sub(FIRST_ITEM).and_then(|i| list.get(i))
         && shop::live(e.key).edit_furniture
     {
+        if let Some(message) = shop::editor_unavailable() {
+            m.sure = false;
+            m.note = Some(tr(message));
+            return;
+        }
         shop::furniture::request(e.key);
         m.dismiss();
         show_hint(m);
@@ -557,6 +584,26 @@ fn show_shop(m: &Menu) {
 #[cfg(test)]
 mod phone_tests {
     use super::*;
+
+    #[cfg(windows)]
+    #[test]
+    fn native_interrupt_releases_capture_even_with_no_further_pad_read() {
+        {
+            let mut m = menu();
+            m.held = BACK;
+            m.closing = BACK;
+            m.sure = true;
+            m.phone_reads.finish(true, true);
+            m.phone_reads.finish(false, true);
+            assert!(m.phone_reads.captured);
+            PHONE_KEYS.store(true, std::sync::atomic::Ordering::Release);
+        }
+        release_native_phone();
+        let m = menu();
+        assert_eq!((m.held, m.closing), (0, 0));
+        assert!(!m.phone_reads.captured && !m.sure);
+        assert!(!PHONE_KEYS.load(std::sync::atomic::Ordering::Acquire));
+    }
 
     #[test]
     fn a_background_vehicle_list_never_offers_the_floating_shortcut() {

@@ -28,6 +28,8 @@ use windows_sys::Win32::System::LibraryLoader::{
 use windows_sys::Win32::System::Threading::GetCurrentThreadId;
 use windows_sys::core::{s, w};
 
+pub(crate) mod native_input;
+
 const OK: i32 = 0;
 const ERR_NOT_SUPPORTED: i32 = 3;
 const ERR_UNAVAILABLE: i32 = 7;
@@ -83,15 +85,15 @@ pub struct Host {
     abi_minor: u16,
     ctx: *mut c_void,
     log: Option<unsafe extern "C" fn(*mut c_void, i32, View)>,
-    register_tick: usize,
-    unregister_tick: usize,
+    register_tick: Option<unsafe extern "C" fn(*mut c_void, extern "C" fn(*mut c_void, f64), *mut c_void, *mut Handle) -> i32>,
+    unregister_tick: Option<unsafe extern "C" fn(*mut c_void, Handle) -> i32>,
     query_capability: Option<unsafe extern "C" fn(*mut c_void, View, *mut i32) -> i32>,
     register_ui: usize,
     unregister_ui: usize,
-    invoke_native: usize,
+    invoke_native: Option<unsafe extern "C" fn(*mut c_void, u64, *mut native_input::Call) -> i32>,
     invoke_interface: usize,
-    resolve_native_name: usize,
-    is_menu_open: usize,
+    resolve_native_name: Option<unsafe extern "C" fn(*mut c_void, View, *mut u64) -> i32>,
+    is_menu_open: Option<unsafe extern "C" fn(*mut c_void, *mut i32) -> i32>,
     target_image: Option<unsafe extern "C" fn(*mut c_void, *mut TargetImage) -> i32>,
     // ABI 1.3: events. 1.4: scripts, HUD, keys. 1.5: pause menu.
     events: [usize; 3],
@@ -509,6 +511,14 @@ pub unsafe extern "C" fn vise_plugin_init(host: *const Host, info: *mut Info) ->
             seen.abi.0, seen.abi.1, seen.table_size
         ));
         HOST.store(host.cast_mut(), Ordering::Release);
+        // Register on the VISE loader thread. The callback remains dormant until
+        // front.rs has checked the game and confirmed a missing GameInput import.
+        if size >= size_of::<Host>() && native_input::supported(&seen) {
+            // SAFETY: VISE supplied a complete table for this plugin.
+            if !native_input::register(unsafe { &*host }) {
+                say(LOG_WARN, "PandaMart: Native phone controls unavailable from the current VISE host");
+            }
+        }
         let _ = SEEN.set(seen);
         OK
     })
@@ -525,6 +535,10 @@ pub unsafe extern "C" fn vise_plugin_init(host: *const Host, info: *mut Info) ->
 pub unsafe extern "C" fn vise_plugin_shutdown(_host: *const Host) {
     let _ = std::panic::catch_unwind(|| {
         if !SHUT.swap(true, Ordering::AcqRel) && entered() {
+            if !_host.is_null() && native_input::registered() {
+                // SAFETY: the registered callback used this host table during init.
+                native_input::unregister(unsafe { &*_host });
+            }
             HOOKS.lock().unwrap_or_else(|e| e.into_inner()).clear();
             tracing::warn!("vise plugin: VISE shut the plugin down and took its hooks away. PandaMart does nothing more in this game; start the game again.");
         }
@@ -646,11 +660,11 @@ mod tests {
         OK
     }
 
-    fn host(size: usize) -> Host {
+    pub(super) fn host(size: usize) -> Host {
         Host {
             size: size as u32, abi_major: 1, abi_minor: 10, ctx: std::ptr::null_mut(), log: None,
-            register_tick: 0, unregister_tick: 0, query_capability: Some(capability), register_ui: 0, unregister_ui: 0,
-            invoke_native: 0, invoke_interface: 0, resolve_native_name: 0, is_menu_open: 0, target_image: Some(image),
+            register_tick: None, unregister_tick: None, query_capability: Some(capability), register_ui: 0, unregister_ui: 0,
+            invoke_native: None, invoke_interface: 0, resolve_native_name: None, is_menu_open: None, target_image: Some(image),
             events: [0; 3], scripts_hud_keys: [0; 7], pause_menu: [0; 4],
             register_hook: Some(register), unregister_hook: Some(unregister), read_log: 0,
         }
@@ -708,6 +722,23 @@ mod tests {
         seen
     }
     const TITLE: usize = 0x7ff6_0000_0000;
+
+    #[test]
+    fn native_input_requires_a_known_native_image_and_vise_abi() {
+        let mut s = seen();
+        s.abi = (1, 11);
+        assert!(!native_input::supported(&s)); // Legacy, even on a recent VISE
+        s.image.as_mut().unwrap().2 = 185_020_416;
+        assert!(native_input::supported(&s));
+        s.abi.1 = 10;
+        assert!(!native_input::supported(&s));
+        s.abi.1 = 11;
+        s.image.as_mut().unwrap().0 ^= 1;
+        assert!(!native_input::supported(&s));
+        s.image.as_mut().unwrap().0 ^= 1;
+        s.image.as_mut().unwrap().3 = "unknown".into();
+        assert!(!native_input::supported(&s));
+    }
 
     #[test]
     fn vise_0_9_8_fits_and_each_other_case_gets_its_text() {

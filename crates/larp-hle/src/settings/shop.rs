@@ -658,6 +658,19 @@ pub fn set_vise_app(id: Option<u32>, native_picture: bool) {
 // text list takes over the same Home lease until the DLL menu dismisses it.
 static PHONE_PAGE: AtomicBool = AtomicBool::new(false);
 
+// A phone-only input backend cannot supply the editor's separate GameInput
+// axes and release handling. Refuse that handoff before leaving the phone.
+static PHONE_ONLY_INPUT: AtomicBool = AtomicBool::new(false);
+
+pub fn set_phone_only_input(enabled: bool) {
+    PHONE_ONLY_INPUT.store(enabled, Ordering::Release);
+}
+
+pub(super) fn editor_unavailable() -> Option<&'static str> {
+    PHONE_ONLY_INPUT.load(Ordering::Acquire)
+        .then_some("Furniture editing needs GameInput. Use Legacy.")
+}
+
 pub fn phone_page_open() -> bool {
     PHONE_PAGE.load(Ordering::Acquire)
 }
